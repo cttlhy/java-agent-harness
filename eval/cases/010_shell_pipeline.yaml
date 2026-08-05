@@ -1,0 +1,8 @@
+id: test_010_shell_pipeline
+name: bash 管道写文件
+setupScript: ""
+taskPrompt: |
+  使用 bash：把字符串 pipeline-ok 写入 out.txt（可用 echo 或 printf）。完成后结束。
+validateScript: |
+  grep -Fx 'pipeline-ok' out.txt
+maxTurns: 6

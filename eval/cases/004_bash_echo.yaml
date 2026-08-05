@@ -1,0 +1,8 @@
+id: test_004_bash_echo
+name: bash 工具基础执行
+setupScript: ""
+taskPrompt: |
+  请使用 bash 工具执行：echo java-agent-harness-ok > marker.txt。不要做其他操作。
+validateScript: |
+  grep -Fx 'java-agent-harness-ok' marker.txt
+maxTurns: 6

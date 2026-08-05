@@ -1,0 +1,10 @@
+id: test_007_find_and_fix
+name: 查找后修复错误版本号
+setupScript: |
+  mkdir -p conf
+  echo 'app.version=1.0.0-SNAPSHOT' > conf/app.properties
+taskPrompt: |
+  工作区 conf/app.properties 里有一个版本号。请把它改成 1.0.0（去掉 -SNAPSHOT）。先 read_file 再 edit_file。
+validateScript: |
+  grep -Fx 'app.version=1.0.0' conf/app.properties
+maxTurns: 8

@@ -1,4 +1,4 @@
-# tiny-claw
+# java-agent-harness
 
 轻量级 AI Agent **Harness**（运行时），用 Java 17 编写。核心理念是：不为模型编排流程，而为模型**约束环境**——通过工具签名、沙箱边界、上下文策略、权限裁决与可观测性，让模型在受控的工作区内可靠地完成任务。
 
@@ -11,7 +11,7 @@
 - **上下文管理** — 按模型 Token 水位自适应压缩（`Compactor`），支持稳定前缀缓存以降低重复成本
 - **安全与审批** — YAML 策略（`safety-policy.yml`）+ 三种权限模式（`auto` / `ask` / `deny`），飞书渠道支持高危操作人工审批
 - **可观测性** — 每次任务导出 Trace JSON + HTML 甘特图回放，追踪 Token 消耗与费用
-- **Skills 扩展** — 在 `.claw/skills/` 放置 `SKILL.md`，Agent 按需 `read_file` 加载
+- **Skills 扩展** — 在 `.harness/skills/` 放置 `SKILL.md`，Agent 按需 `read_file` 加载
 - **多入口统一装配** — `Harness.boot()` 统一 Provider / Registry / Middleware 装配，渠道只做薄适配
 
 ## 架构概览
@@ -19,7 +19,7 @@
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │  渠道适配层                                                  │
-│  TinyClawApplication (CLI)  │  FeishuApplication (飞书)   │
+│  JavaAgentHarnessApplication (CLI)  │  FeishuApplication (飞书)   │
 └─────────────────────────────┬───────────────────────────────┘
                               │ Harness.boot()
 ┌─────────────────────────────▼───────────────────────────────┐
@@ -47,8 +47,8 @@
 ### 1. 克隆并构建
 
 ```bash
-git clone <repo-url> tiny-claw
-cd tiny-claw
+git clone <repo-url> java-agent-harness
+cd java-agent-harness
 mvn -q package -DskipTests
 ```
 
@@ -74,12 +74,12 @@ mvn spring-boot:run -Dspring-boot.run.arguments="-prompt \"列出当前目录下
 mvn spring-boot:run -Dspring-boot.run.arguments="-prompt \"修复 README 中的拼写错误\" -dir ./workspace -model glm-5.2 -permission-mode ask"
 ```
 
-任务结束后，Trace 文件会写入 `{workDir}/.claw/traces/`，可用浏览器打开 `.html` 文件查看甘特图回放。
+任务结束后，Trace 文件会写入 `{workDir}/.harness/traces/`，可用浏览器打开 `.html` 文件查看甘特图回放。
 
 ## CLI 参数
 
 ```
-用法: tiny-claw -prompt "你的任务描述" [-dir /path/to/workdir] [-session session_id]
+用法: java-agent-harness -prompt "你的任务描述" [-dir /path/to/workdir] [-session session_id]
                 [-plan] [-permission-mode auto|ask|deny] [-model name] [-fallback-model name]
 ```
 
@@ -104,12 +104,12 @@ mvn spring-boot:run -Dspring-boot.run.arguments="-prompt \"修复 README 中的�
 | `FEISHU_APP_ID` | 飞书应用 App ID |
 | `FEISHU_APP_SECRET` | 飞书应用 App Secret |
 | `FEISHU_BOT_OPEN_ID` | 机器人 open_id（群聊多 bot 时用于精确匹配 @，可选） |
-| `TINYCLAW_WORKDIR` | 默认工作区路径（默认 `./workspace`） |
+| `JAVA_AGENT_HARNESS_WORKDIR` | 默认工作区路径（默认 `./workspace`） |
 
 ### 启动
 
 ```bash
-mvn spring-boot:run -Dspring-boot.run.main-class=com.tinyclaw.FeishuApplication
+mvn spring-boot:run -Dspring-boot.run.main-class=com.javaagentharness.FeishuApplication
 ```
 
 飞书渠道固定使用 `permission-mode=ask`，高危操作通过飞书消息审批。群内发送 `/cancel` 可中止当前任务；`approve <taskId>` / `reject <taskId>` 可处理挂起的审批。
@@ -121,12 +121,12 @@ mvn spring-boot:run -Dspring-boot.run.main-class=com.tinyclaw.FeishuApplication
 ```bash
 # 跑全套用例
 mvn spring-boot:run \
-  -Dspring-boot.run.main-class=com.tinyclaw.BenchmarkApplication \
+  -Dspring-boot.run.main-class=com.javaagentharness.BenchmarkApplication \
   -Dspring-boot.run.arguments="--model glm-4.7"
 
 # 与基线对比，回归则非零退出
 mvn spring-boot:run \
-  -Dspring-boot.run.main-class=com.tinyclaw.BenchmarkApplication \
+  -Dspring-boot.run.main-class=com.javaagentharness.BenchmarkApplication \
   -Dspring-boot.run.arguments="--compare-baseline --model glm-4.7"
 ```
 
@@ -138,12 +138,12 @@ mvn spring-boot:run \
 | `--compare-baseline` | 与基线对比 | 关闭 |
 | `--model <name>` | 评测模型 | `glm-4.7` |
 
-## 配置目录 `.claw/`
+## 配置目录 `.harness/`
 
-工作区下的 `.claw/` 目录存放 Agent 运行时配置与状态：
+工作区下的 `.harness/` 目录存放 Agent 运行时配置与状态：
 
 ```
-.claw/
+.harness/
 ├── AGENTS.md              # 项目级 Agent 行为规范（注入 system prompt）
 ├── safety-policy.yml      # 安全策略：审批规则与硬阻断模式
 ├── skills/                # 技能目录，每个子目录含 SKILL.md
@@ -157,7 +157,7 @@ mvn spring-boot:run \
 
 ### 安全策略示例
 
-编辑 `.claw/safety-policy.yml` 即可热更新（无需重启）：
+编辑 `.harness/safety-policy.yml` 即可热更新（无需重启）：
 
 ```yaml
 approval_timeout_minutes: 5
@@ -176,26 +176,26 @@ deny_patterns:
     - "rm\\s+-rf\\s+/"
 ```
 
-也可通过环境变量 `TINYCLAW_SAFETY_POLICY_PATH` 指定策略文件路径。
+也可通过环境变量 `JAVA_AGENT_HARNESS_SAFETY_POLICY` 指定策略文件路径。
 
 ## 环境变量一览
 
 | 变量 | 说明 |
 |------|------|
 | `ZHIPU_API_KEY` | 智谱 API Key |
-| `TINYCLAW_FALLBACK_PROVIDER` | 设为 `claude` 启用默认 Claude fallback |
-| `TINYCLAW_FALLBACK_MODEL` | 自定义 fallback 模型名 |
-| `TINYCLAW_WORKDIR` | 飞书 Bot 默认工作区 |
-| `TINYCLAW_SAFETY_POLICY_PATH` | 安全策略文件路径 |
+| `JAVA_AGENT_HARNESS_FALLBACK_PROVIDER` | 设为 `claude` 启用默认 Claude fallback |
+| `JAVA_AGENT_HARNESS_FALLBACK_MODEL` | 自定义 fallback 模型名 |
+| `JAVA_AGENT_HARNESS_WORKDIR` | 飞书 Bot 默认工作区 |
+| `JAVA_AGENT_HARNESS_SAFETY_POLICY` | 安全策略文件路径 |
 | `FEISHU_APP_ID` / `FEISHU_APP_SECRET` | 飞书应用凭证 |
 
 ## 项目结构
 
 ```
-tiny-claw/
-├── src/main/java/com/tinyclaw/
+java-agent-harness/
+├── src/main/java/com/javaagentharness/
 │   ├── Harness.java              # 统一装配入口
-│   ├── TinyClawApplication.java  # CLI 入口
+│   ├── JavaAgentHarnessApplication.java  # CLI 入口
 │   ├── FeishuApplication.java    # 飞书入口
 │   ├── BenchmarkApplication.java # Eval 入口
 │   ├── engine/                   # Loop、Session、RunBudget
@@ -211,7 +211,7 @@ tiny-claw/
 ├── eval/
 │   ├── cases/                    # YAML 测试用例
 │   └── baseline.json             # 回归基线
-├── .claw/                        # 示例配置（AGENTS.md、skills、safety-policy）
+├── .harness/                        # 示例配置（AGENTS.md、skills、safety-policy）
 └── docs/                         # 设计文档
 ```
 
@@ -226,7 +226,7 @@ mvn test -Dtest=HarnessTest
 
 # 打包可执行 JAR
 mvn package -DskipTests
-java -jar target/tiny-claw-0.1.0-SNAPSHOT.jar -prompt "hello"
+java -jar target/java-agent-harness-0.1.0-SNAPSHOT.jar -prompt "hello"
 ```
 
 ## 内置工具

@@ -1,0 +1,16 @@
+id: test_002_code_gen
+name: 测试代码阅读与创建新文件的综合能力
+setupScript: |
+  cat > MathUtil.java << 'EOF'
+  public class MathUtil {
+      public static int multiply(int a, int b) {
+          return a * b;
+      }
+  }
+  EOF
+taskPrompt: |
+  当前目录下有一个 MathUtil.java。请你仔细阅读它，然后在同级目录下，帮我写一个单元测试文件 MathUtilTest.java，用来测试 multiply 方法。
+  要求：必须包含 public static void main(String[] args)，在 main 里写正常用例断言；断言失败时抛出异常或 System.exit(1)，全部通过则正常退出（exit 0）。不要引入 JUnit 等外部依赖。
+validateScript: |
+  javac MathUtil.java MathUtilTest.java && java MathUtilTest
+maxTurns: 12

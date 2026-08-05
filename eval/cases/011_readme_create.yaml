@@ -1,0 +1,8 @@
+id: test_011_readme_create
+name: 创建 README 并含项目名
+setupScript: ""
+taskPrompt: |
+  请用 write_file 创建 README.md，第一行必须是 "# java-agent-harness"，后面可随意写一两句说明。
+validateScript: |
+  head -n 1 README.md | grep -Fx '# java-agent-harness'
+maxTurns: 6

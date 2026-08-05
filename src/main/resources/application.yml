@@ -1,0 +1,10 @@
+spring:
+  application:
+    name: java-agent-harness
+
+javaagentharness:
+  # 计划模式：强制 PLAN.md / TODO.md 状态外化与断点续传
+  plan-mode: ${JAVA_AGENT_HARNESS_PLAN_MODE:true}
+  feishu:
+    app-id: ${FEISHU_APP_ID:}
+    app-secret: ${FEISHU_APP_SECRET:}

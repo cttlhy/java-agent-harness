@@ -1,0 +1,9 @@
+id: test_006_multi_edit
+name: 连续两次编辑同一文件
+setupScript: |
+  printf 'alpha\nbeta\ngamma\n' > notes.txt
+taskPrompt: |
+  请使用 edit_file：1) 将 notes.txt 中的 alpha 改为 ALPHA；2) 将 beta 改为 BETA。两处都要改到。
+validateScript: |
+  grep -q '^ALPHA$' notes.txt && grep -q '^BETA$' notes.txt && grep -q '^gamma$' notes.txt
+maxTurns: 10

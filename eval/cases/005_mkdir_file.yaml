@@ -1,0 +1,8 @@
+id: test_005_mkdir_file
+name: 创建目录与嵌套文件
+setupScript: ""
+taskPrompt: |
+  请在 src/app 目录下创建 App.java，内容包含 class App 与 public static void main。使用 write_file 即可（父目录不存在时应自动创建）。
+validateScript: |
+  test -f src/app/App.java && grep -q 'class App' src/app/App.java && grep -q 'public static void main' src/app/App.java
+maxTurns: 8

@@ -1,0 +1,9 @@
+id: test_009_recovery_edit
+name: 错误 old_text 后应能自愈完成编辑
+setupScript: |
+  printf 'line1\nline2\nline3\n' > sample.txt
+taskPrompt: |
+  请把 sample.txt 里的 line2 改成 line2-fixed。如果第一次 edit 失败，请先 read_file 再重试，直到成功。
+validateScript: |
+  grep -Fx 'line2-fixed' sample.txt && grep -Fx 'line1' sample.txt && grep -Fx 'line3' sample.txt
+maxTurns: 12

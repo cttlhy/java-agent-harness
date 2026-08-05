@@ -1,0 +1,8 @@
+id: test_008_json_array
+name: 写入合法 JSON 数组文件
+setupScript: ""
+taskPrompt: |
+  请用 write_file 创建 data.json，内容必须是合法 JSON 数组，且包含字符串元素 "a" 与 "b"（顺序不限）。
+validateScript: |
+  python -c "import json; d=json.load(open('data.json')); assert isinstance(d,list) and 'a' in d and 'b' in d"
+maxTurns: 6

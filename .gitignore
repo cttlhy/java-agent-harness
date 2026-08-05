@@ -1,0 +1,37 @@
+# Maven
+target/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+*.ipr
+*.iws
+
+# Compiled
+*.class
+*.jar
+*.war
+*.ear
+
+# Local / temp
+*.log
+mock_log.txt
+a.txt
+b.txt
+c.txt
+hello.txt
+HelloWorld.java
+HelloWorld.class
+.tools/
+
+# Agent 工作区自有 git 仓库，不并入主仓库
+workspace/
+
+# Agent runtime state
+.harness/sessions/
+.harness/traces/
+.harness/artifacts/
+.harness/state/
+.harness/board/
+

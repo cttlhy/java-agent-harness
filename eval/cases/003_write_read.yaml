@@ -1,0 +1,8 @@
+id: test_003_write_read
+name: 写入后读取校验
+setupScript: ""
+taskPrompt: |
+  请使用 write_file 创建一个文件 hello.txt，内容恰好为 Hello JavaAgentHarness。完成后不要做其他操作。
+validateScript: |
+  grep -Fx 'Hello JavaAgentHarness' hello.txt
+maxTurns: 6

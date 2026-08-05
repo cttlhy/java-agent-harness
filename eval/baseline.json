@@ -1,0 +1,13 @@
+{
+  "model": "glm-4.7",
+  "timestamp": "2026-08-05T00:00:00Z",
+  "total": 12,
+  "passed": 12,
+  "passRate": 100.0,
+  "totalCost": 0.0,
+  "totalTurns": 36,
+  "totalToolErrors": 0,
+  "avgTurns": 3.0,
+  "avgCost": 0.0,
+  "cases": []
+}

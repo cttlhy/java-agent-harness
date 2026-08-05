@@ -1,0 +1,26 @@
+approval_timeout_minutes: 5
+
+# 任意参数都需人工审批的工具
+always_require_approval:
+  - write_file
+  - edit_file
+
+# 按工具名匹配参数正则（任一命中即需审批）
+# 运维可直接编辑本文件；保存后无需重启，下一次工具调用即生效。
+dangerous_patterns:
+  bash:
+    - "rm\\s+-r"
+    - "sudo\\s+"
+    - "drop\\s+"
+    - ">.*\\.go"
+    - "kubectl\\s+delete"
+    - "nginx\\s+-s"
+    - "systemctl\\s+"
+    - "kill\\s+"
+
+# 硬阻断：命中后直接拒绝，不可审批放行
+deny_patterns:
+  bash:
+    - "rm\\s+-rf\\s+/"
+    - "mkfs\\."
+    - "dd\\s+if="
