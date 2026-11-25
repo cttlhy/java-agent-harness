@@ -1,7 +1,9 @@
 package com.javaagentharness.memory;
 
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.javaagentharness.schema.Message;
 import com.javaagentharness.schema.Role;
+import com.javaagentharness.schema.ToolDefinition;
 import com.javaagentharness.schema.Usage;
 import org.junit.jupiter.api.Test;
 
@@ -30,6 +32,23 @@ class TokenMeterTest {
 
         int nextEstimate = meter.estimatePromptTokens(msgs, List.of());
         assertThat(nextEstimate).isGreaterThan(estimated);
+    }
+
+    @Test
+    void breakdownSplitsMessageAndToolTokens() {
+        TokenMeter meter = new TokenMeter(ModelProfile.defaults());
+        List<Message> msgs = List.of(new Message(Role.USER, "hi"));
+        ToolDefinition tool = new ToolDefinition(
+                "bash",
+                "x".repeat(3500),
+                JsonNodeFactory.instance.objectNode().put("type", "object"));
+
+        TokenMeter.PromptBreakdown split = meter.breakdown(msgs, List.of(tool));
+
+        assertThat(split.totalTokens()).isEqualTo(meter.estimatePromptTokens(msgs, List.of(tool)));
+        assertThat(split.toolTokens()).isGreaterThan(split.messageTokens());
+        assertThat(split.toolShare()).isGreaterThan(0.5);
+        assertThat(meter.breakdown(msgs, List.of()).toolShare()).isZero();
     }
 
     @Test

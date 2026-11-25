@@ -27,6 +27,38 @@ class TodoStoreAndGateTest {
         String snap = TodoStore.formatSnapshot(workDir.toString(), "sess-1");
         assertTrue(snap.contains("[ ] 1: 写文件"));
         assertTrue(snap.contains("[x] 2: 跑测试"));
+
+        assertEquals(1, TodoStore.openItems(workDir.toString(), "sess-1").size());
+        assertEquals("1", TodoStore.openItems(workDir.toString(), "sess-1").get(0).id());
+    }
+
+    @Test
+    void progressDigestChangesWhenStatusChanges() throws Exception {
+        String dir = workDir.toString();
+        TodoStore.save(dir, "sess-d", List.of(
+                new TodoStore.TodoItem("1", "写文件", "pending")));
+        String before = TodoStore.progressDigest(dir, "sess-d");
+
+        TodoStore.save(dir, "sess-d", List.of(
+                new TodoStore.TodoItem("1", "写文件", "completed")));
+        String after = TodoStore.progressDigest(dir, "sess-d");
+
+        assertFalse(before.isBlank());
+        assertFalse(before.equals(after));
+        assertTrue(TodoStore.openItems(dir, "sess-d").isEmpty());
+    }
+
+    @Test
+    void completionGateListsOpenItemsAndGoal() {
+        String text = TodoStore.completionGateMessage(List.of(
+                new TodoStore.TodoItem("1", "改版本号", "pending"),
+                new TodoStore.TodoItem("2", "跑测试", "in_progress")),
+                "把 version 改成 v2");
+        assertTrue(text.contains("[COMPLETION GATE]"));
+        assertTrue(text.contains("改版本号"));
+        assertTrue(text.contains("in_progress"));
+        assertTrue(text.contains("把 version 改成 v2"));
+        assertTrue(text.contains("只发一次"));
     }
 
     @Test

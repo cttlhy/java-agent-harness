@@ -10,10 +10,12 @@ import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -97,6 +99,41 @@ public final class SessionStore {
             log.error("[SessionStore] 追加失败 workDir={}, session={}: {}",
                     workDir, sessionId, e.getMessage());
         }
+    }
+
+    /**
+     * 这个工作区里最近修改的 CLI 会话 id。
+     * 匹配 {@code cli-*.jsonl} 以及旧的默认会话 {@code cli_default_session.jsonl}。
+     * 没有时返回 null。
+     */
+    public static String latestCliSessionId(String workDir) {
+        Path dir = Paths.get(workDir).resolve(".harness").resolve("sessions");
+        if (!Files.isDirectory(dir)) {
+            return null;
+        }
+        Path best = null;
+        FileTime bestTime = null;
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir, "*.jsonl")) {
+            for (Path file : stream) {
+                String name = file.getFileName().toString();
+                if (!name.startsWith("cli-") && !name.equals("cli_default_session.jsonl")) {
+                    continue;
+                }
+                FileTime modified = Files.getLastModifiedTime(file);
+                if (best == null || modified.compareTo(bestTime) > 0) {
+                    best = file;
+                    bestTime = modified;
+                }
+            }
+        } catch (IOException e) {
+            log.warn("[SessionStore] 查找 CLI 会话失败 workDir={}: {}", workDir, e.getMessage());
+            return null;
+        }
+        if (best == null) {
+            return null;
+        }
+        String name = best.getFileName().toString();
+        return name.substring(0, name.length() - ".jsonl".length());
     }
 
     static String safeFileName(String sessionId) {

@@ -20,6 +20,7 @@ import com.javaagentharness.schema.Message;
 import com.javaagentharness.schema.Role;
 import com.javaagentharness.schema.ToolCall;
 import com.javaagentharness.schema.ToolDefinition;
+import com.javaagentharness.schema.ToolOutcome;
 import com.javaagentharness.schema.Usage;
 
 import java.util.ArrayList;
@@ -91,7 +92,7 @@ public class ClaudeProvider implements LLMProvider {
                                     ToolResultBlockParam.builder()
                                             .toolUseId(msg.getToolCallId())
                                             .content(text)
-                                            .isError(false)
+                                            .isError(isFailedObservation(msg))
                                             .build())));
                 } else {
                     paramsBuilder.addUserMessageOfBlockParams(List.of(
@@ -177,6 +178,11 @@ public class ClaudeProvider implements LLMProvider {
             }
         }
         return blocks;
+    }
+
+    private static boolean isFailedObservation(Message msg) {
+        ToolOutcome outcome = msg.getOutcome();
+        return outcome == ToolOutcome.FAILED || outcome == ToolOutcome.UNKNOWN;
     }
 
     private static Tool toAnthropicTool(ToolDefinition toolDef) {

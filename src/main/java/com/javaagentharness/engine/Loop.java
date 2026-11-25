@@ -7,8 +7,10 @@ import com.javaagentharness.memory.CompactionContext;
 import com.javaagentharness.memory.Compactor;
 import com.javaagentharness.memory.ModelProfile;
 import com.javaagentharness.memory.TokenBudget;
+import com.javaagentharness.memory.SessionSummaryStore;
 import com.javaagentharness.memory.TokenMeter;
 import com.javaagentharness.memory.WorkingMemory;
+import com.javaagentharness.observability.ContextObservation;
 import com.javaagentharness.observability.Span;
 import com.javaagentharness.observability.Trace;
 import com.javaagentharness.provider.LLMProvider;
@@ -20,6 +22,8 @@ import com.javaagentharness.schema.Role;
 import com.javaagentharness.schema.SubagentReport;
 import com.javaagentharness.schema.ToolCall;
 import com.javaagentharness.schema.ToolDefinition;
+import com.javaagentharness.schema.ToolErrorCode;
+import com.javaagentharness.schema.ToolOutcome;
 import com.javaagentharness.schema.ToolResult;
 import com.javaagentharness.schema.Usage;
 import com.javaagentharness.tools.AgentRunner;
@@ -39,6 +43,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * 微型 OS 的核心驱动（对应 Go 版 {@code AgentEngine}）。
@@ -46,6 +51,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * WorkDir 跟随 {@link Session}，Engine 持有 Provider、按工作区解析的 Registry，以及自愈用的
  * {@link RecoveryManager}。上下文压缩由 {@link TokenMeter} + {@link Compactor} 按模型 Token 水位自适应驱动。
  * 单次 {@link #run} 内通过 {@link ReminderInjector} 监控重复失败并注入死循环打断；
+ * Plan 模式下，未完成待办会拦截一次“直接收尾”，待办连续多轮不变会复诵原始目标。
  * 资源熔断见 {@link RunBudget}（默认以费用 / Token 为主；回合可选）。
  * <p>
  * 另提供 {@link #runSub}：专为 Subagent 的一次性受限循环，不依赖外部 Session。
@@ -99,6 +105,12 @@ public class Loop implements AgentRunner {
 
     /** 本 run 内由 Usage 累加的 Token（不依赖 CostTracker）。 */
     private int runConsumedTokens;
+
+    /** 本 run 实际执行过的工具次数（含子代理）。并行工具用原子计数。 */
+    private final AtomicInteger observedToolCalls = new AtomicInteger();
+
+    /** 其中被权限策略拒绝的次数，对应 {@link ToolErrorCode#PERMISSION_DENIED}。 */
+    private final AtomicInteger observedPermissionDenials = new AtomicInteger();
 
     /**
      * 本 run 内上次发给 API 的稳定上下文前缀（含 system）；常规回合只在其尾部追加 delta。
@@ -269,12 +281,15 @@ public class Loop implements AgentRunner {
         int turnCount = 0;
         lastTurnCount = 0;
         runConsumedTokens = 0;
+        observedToolCalls.set(0);
+        observedPermissionDenials.set(0);
         resetStableContext();
         RunResult.Outcome outcome = RunResult.Outcome.COMPLETED;
         try {
             Message systemMsg = new PromptComposer(workDir, planMode).build();
             // 单次 run 内跟踪连续失败；跨 run 重置，避免共享 Engine 串会话污染
             ReminderInjector reminder = new ReminderInjector();
+            boolean completionGateUsed = false;
 
             while (true) {
                 if (isStopped(ctx)) {
@@ -321,7 +336,7 @@ public class Loop implements AgentRunner {
                     List<ToolDefinition> availableTools = registry.toolsFor(turnCtx);
                     List<Message> contextHistory = withTodoSnapshot(
                             workDir, session.getId(),
-                            buildContextHistory(systemMsg, session, availableTools, false));
+                            buildContextHistory(turnCtx, systemMsg, session, availableTools, false));
                     turnSpan.addAttribute("context_message_count", contextHistory.size());
 
                     log.info("[Engine] Action...");
@@ -334,7 +349,7 @@ public class Loop implements AgentRunner {
                         // Action 阶段重新选窗（含 tools schema 预留）
                         contextHistory = withTodoSnapshot(
                                 workDir, session.getId(),
-                                buildContextHistory(systemMsg, session, availableTools, false));
+                                buildContextHistory(act.context(), systemMsg, session, availableTools, false));
                         TokenSink sink = new TokenSink() {
                             @Override
                             public void accept(String delta) {
@@ -385,6 +400,10 @@ public class Loop implements AgentRunner {
 
                     List<ToolCall> toolCalls = actionMsg.getToolCalls();
                     if (toolCalls == null || toolCalls.isEmpty()) {
+                        if (holdForOpenTodos(session, completionGateUsed)) {
+                            completionGateUsed = true;
+                            continue;
+                        }
                         log.info("[Engine] 任务完成，退出循环。");
                         outcome = RunResult.Outcome.COMPLETED;
                         break;
@@ -400,11 +419,14 @@ public class Loop implements AgentRunner {
                         outcome = RunResult.Outcome.HALTED;
                         break;
                     }
+                    reciteIfTodosStalled(reminder, session);
                 } finally {
                     turnSpan.endSpan();
                 }
             }
         } finally {
+            ContextObservation.rollup(
+                    rootSpan, observedToolCalls.get(), observedPermissionDenials.get());
             rootSpan.addAttribute("turn_count", turnCount);
             rootSpan.addAttribute("outcome", outcome.name());
             rootSpan.endSpan();
@@ -443,7 +465,7 @@ public class Loop implements AgentRunner {
         log.info("[Engine] 强制无工具收尾回合 (reason={})...", reason);
         try {
             List<Message> history = buildContextHistory(
-                    systemMsg, session, Collections.emptyList(), false);
+                    context, systemMsg, session, Collections.emptyList(), false);
             Trace.StartResult wrap = Trace.startSpan(context, "LLM.WrapUp");
             Message reply;
             try {
@@ -492,7 +514,7 @@ public class Loop implements AgentRunner {
                 throw e;
             }
             log.warn("[Engine] 检测到上下文超窗，执行兜底压缩后重试一次: {}", rootMessage(e));
-            history = buildContextHistory(systemMsg, session, tools, true);
+            history = buildContextHistory(context, systemMsg, session, tools, true);
             estimated = tokenMeter.estimatePromptTokens(history, tools);
             return invokeAndObserve(context, history, tools, estimated, sink);
         }
@@ -521,6 +543,12 @@ public class Loop implements AgentRunner {
             List<ToolDefinition> tools,
             int estimated,
             TokenSink sink) {
+        TokenMeter.PromptBreakdown window = tokenMeter.breakdown(history, tools);
+        ContextObservation.recordWindow(
+                Trace.spanOf(context),
+                window.totalTokens(),
+                window.messageTokens(),
+                window.toolTokens());
         GenerationResult result = provider.generateStreaming(context, history, tools, sink);
         tokenMeter.observe(estimated, result.usage());
         recordUsageOnSpan(context, result.usage());
@@ -582,6 +610,41 @@ public class Loop implements AgentRunner {
         span.addAttribute("total_tokens", usage.totalTokens());
     }
 
+    /**
+     * Plan 模式下，模型不再调用工具、但还有未完成待办时，拦截一次并要求继续或说明原因。
+     * 每个 run 只拦截一次，避免和“用户接受提前结束”死循环。
+     */
+    private boolean holdForOpenTodos(Session session, boolean alreadyHeld) {
+        if (!planMode || alreadyHeld) {
+            return false;
+        }
+        List<TodoStore.TodoItem> open = TodoStore.openItems(session.getWorkDir(), session.getId());
+        if (open.isEmpty()) {
+            return false;
+        }
+        String goal = WorkingMemory.goalExcerpt(session.snapshotHistory(), 400);
+        session.append(new Message(Role.USER, TodoStore.completionGateMessage(open, goal)));
+        log.info("[Engine] 完成闸门：仍有 {} 项未完成待办，拦截一次。", open.size());
+        return true;
+    }
+
+    /** Plan 模式下，待办连续多轮没变时把原始目标和待办再推回上下文。 */
+    private void reciteIfTodosStalled(ReminderInjector reminder, Session session) {
+        if (!planMode) {
+            return;
+        }
+        String workDir = session.getWorkDir();
+        String sessionId = session.getId();
+        ReminderInjector.Decision decision = reminder.noteTodoProgress(
+                TodoStore.progressDigest(workDir, sessionId),
+                WorkingMemory.goalExcerpt(session.snapshotHistory(), 400),
+                TodoStore.formatSnapshot(workDir, sessionId));
+        if (decision.isNudge() && decision.message() != null) {
+            session.append(decision.message());
+            log.warn("[Engine] 待办停滞，已复诵原始目标与当前待办。");
+        }
+    }
+
     private List<Message> withTodoSnapshot(String workDir, String sessionId, List<Message> history) {
         if (!planMode || history == null) {
             return history;
@@ -605,6 +668,7 @@ public class Loop implements AgentRunner {
      * 装配发给 LLM 的上下文：append-only 稳定前缀 + 尾部增量；仅在触及 hard 水位或超窗兜底时大跳压缩。
      */
     private List<Message> buildContextHistory(
+            RequestContext traceCtx,
             Message systemMsg,
             Session session,
             List<ToolDefinition> tools,
@@ -613,15 +677,31 @@ public class Loop implements AgentRunner {
         stableSessionCount = Math.min(stableSessionCount, sessionHistory.size());
 
         if (aggressive) {
-            List<Message> context = buildFreshContext(systemMsg, sessionHistory, tools, true);
-            context = compactor.compactAggressive(context, tokenBudget, tokenMeter, tools);
+            List<Message> context = buildFreshContext(
+                    systemMsg, sessionHistory, tools, true, session.getWorkDir(), session.getId());
+            int beforeTokens = tokenMeter.estimatePromptTokens(context, tools);
+            int beforeMessages = context.size();
+            context = compactor.compactAggressive(
+                    context,
+                    tokenBudget,
+                    tokenMeter,
+                    tools,
+                    new CompactionContext(provider, session.getWorkDir(), session.getId()));
+            ContextObservation.recordCompaction(
+                    traceCtx,
+                    "aggressive",
+                    beforeTokens,
+                    tokenMeter.estimatePromptTokens(context, tools),
+                    beforeMessages,
+                    context.size());
             commitStableContext(context, sessionHistory.size());
             return context;
         }
 
         List<Message> context;
         if (stablePrefix.isEmpty()) {
-            context = buildFreshContext(systemMsg, sessionHistory, tools, false);
+            context = buildFreshContext(
+                    systemMsg, sessionHistory, tools, false, session.getWorkDir(), session.getId());
         } else {
             context = appendSessionDelta(stablePrefix, sessionHistory, stableSessionCount);
         }
@@ -630,12 +710,20 @@ public class Loop implements AgentRunner {
         if (estimated >= tokenBudget.hardLimit()) {
             log.warn("[Engine] 估算 promptTokens={} 触及 hard={}，触发大跳压缩...",
                     estimated, tokenBudget.hardLimit());
+            int beforeMessages = context.size();
             context = compactor.compactHardJump(
                     context,
                     tokenBudget,
                     tokenMeter,
                     tools,
                     new CompactionContext(provider, session.getWorkDir(), session.getId()));
+            ContextObservation.recordCompaction(
+                    traceCtx,
+                    "hard_jump",
+                    estimated,
+                    tokenMeter.estimatePromptTokens(context, tools),
+                    beforeMessages,
+                    context.size());
         }
 
         commitStableContext(context, sessionHistory.size());
@@ -646,17 +734,48 @@ public class Loop implements AgentRunner {
             Message systemMsg,
             List<Message> sessionHistory,
             List<ToolDefinition> tools,
-            boolean towardTarget) {
+            boolean towardTarget,
+            String workDir,
+            String sessionId) {
         int systemCost = tokenMeter.estimateMessage(systemMsg);
         int toolsCost = tokenMeter.estimateTools(tools);
         int limit = towardTarget ? tokenBudget.targetLimit() : tokenBudget.hardLimit();
         int workingBudget = Math.max(64, limit - systemCost - toolsCost);
         List<Message> working = WorkingMemory.select(
                 sessionHistory, workingBudget, WORKING_MEMORY_MAX_MESSAGES, tokenMeter);
-        List<Message> context = new ArrayList<>(1 + working.size());
+        Message summaryMsg = null;
+        if (droppedEarlyHistory(sessionHistory, working)) {
+            String summary = SessionSummaryStore.latest(workDir, sessionId);
+            if (summary != null && !summary.isBlank()) {
+                summaryMsg = Compactor.summaryNote(summary);
+                int tighter = Math.max(64, workingBudget - tokenMeter.estimateMessage(summaryMsg));
+                if (tighter < workingBudget) {
+                    working = WorkingMemory.select(
+                            sessionHistory, tighter, WORKING_MEMORY_MAX_MESSAGES, tokenMeter);
+                }
+            }
+        }
+        List<Message> context = new ArrayList<>(2 + working.size());
         context.add(systemMsg);
+        if (summaryMsg != null) {
+            context.add(summaryMsg);
+        }
         context.addAll(working);
         return context;
+    }
+
+    /** 窗口没有装下历史的第一条，说明早期原文已被裁掉。 */
+    private static boolean droppedEarlyHistory(List<Message> history, List<Message> window) {
+        if (history == null || history.isEmpty() || window == null) {
+            return false;
+        }
+        Message first = history.get(0);
+        for (Message msg : window) {
+            if (msg == first) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static List<Message> appendSessionDelta(
@@ -800,7 +919,10 @@ public class Loop implements AgentRunner {
                             Role.USER,
                             stoppedMessage(context),
                             null,
-                            call.id()));
+                            call.id(),
+                            null,
+                            ToolOutcome.UNKNOWN,
+                            null));
         }
         return invokeTool(context, registry, call, activeReporter, tag);
     }
@@ -816,6 +938,7 @@ public class Loop implements AgentRunner {
 
         // 底层物理执行工具
         ToolResult result = registry.execute(context, call);
+        noteToolOutcome(result);
 
         // 【核心拦截与注入】失败时交由 RecoveryManager 按 Error Code 注入救援指南
         String finalOutput = result.output() == null ? "" : result.output();
@@ -833,7 +956,17 @@ public class Loop implements AgentRunner {
         activeReporter.onToolResult(context, call.name(), displayOutput, result.isError());
 
         // 将注入过 Recovery Hint 的最终结果写入上下文历史
-        return new ToolInvocation(call, result, new Message(Role.USER, finalOutput, null, call.id()));
+        return new ToolInvocation(call, result, toolObservation(finalOutput, call.id(), result));
+    }
+
+    private void noteToolOutcome(ToolResult result) {
+        if (result == null) {
+            return;
+        }
+        observedToolCalls.incrementAndGet();
+        if (result.errorCode() == ToolErrorCode.PERMISSION_DENIED) {
+            observedPermissionDenials.incrementAndGet();
+        }
     }
 
     /** 单次工具调用的原始结果 + Observation，供 Reminder 串行分析。 */
@@ -899,8 +1032,19 @@ public class Loop implements AgentRunner {
 
             // 【驾驭底线】：子智能体仅能获取传入的只读工具注册表
             List<ToolDefinition> availableTools = readOnlyRegistry.getAvailableTools();
+            int beforeTokens = tokenMeter.estimatePromptTokens(contextHistory, availableTools);
+            int beforeMessages = contextHistory.size();
             List<Message> compactedContext = compactor.compact(
                     contextHistory, tokenBudget, tokenMeter, availableTools);
+            if (compactedContext != contextHistory) {
+                ContextObservation.recordCompaction(
+                        subCtx,
+                        "soft",
+                        beforeTokens,
+                        tokenMeter.estimatePromptTokens(compactedContext, availableTools),
+                        beforeMessages,
+                        compactedContext.size());
+            }
 
             // 子任务要求急速响应，强制关闭主体的慢思考，直接预测行动
             Message actionMsg;
@@ -980,7 +1124,10 @@ public class Loop implements AgentRunner {
                             Role.USER,
                             stoppedMessage(context),
                             null,
-                            call.id());
+                            call.id(),
+                            null,
+                            ToolOutcome.UNKNOWN,
+                            null);
                     return;
                 }
 
@@ -994,6 +1141,7 @@ public class Loop implements AgentRunner {
                 }
 
                 ToolResult result = readOnlyRegistry.execute(context, call);
+                noteToolOutcome(result);
                 String finalOutput = result.output() == null ? "" : result.output();
                 if (result.isError()) {
                     finalOutput = recovery.analyzeAndInject(result);
@@ -1007,12 +1155,17 @@ public class Loop implements AgentRunner {
                     activeReporter.onToolResult(context, displayName, display, result.isError());
                 }
 
-                observationMsgs[idx] = new Message(Role.USER, finalOutput, null, call.id());
+                observationMsgs[idx] = toolObservation(finalOutput, call.id(), result);
             });
         }
 
         CompletableFuture.allOf(futures).join();
         return observationMsgs;
+    }
+
+    private static Message toolObservation(String content, String toolCallId, ToolResult result) {
+        return new Message(Role.USER, content, null, toolCallId, null,
+                result.outcome(), result.errorCode());
     }
 
     private static boolean isStopped(RequestContext context) {

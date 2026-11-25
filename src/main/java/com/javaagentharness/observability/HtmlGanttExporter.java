@@ -53,6 +53,7 @@ public final class HtmlGanttExporter implements TraceExporter {
               --tool: #22c55e;
               --turn: #64748b;
               --root: #a78bfa;
+              --compact: #f59e0b;
               --err: #ef4444;
               --bar-bg: #243044;
             }
@@ -127,6 +128,7 @@ public final class HtmlGanttExporter implements TraceExporter {
             .bar.tool { background: var(--tool); }
             .bar.turn { background: var(--turn); }
             .bar.root { background: var(--root); }
+            .bar.compact { background: var(--compact); }
             .bar.error { background: var(--err); }
             .dur {
               text-align: right; color: var(--muted);
@@ -158,6 +160,7 @@ public final class HtmlGanttExporter implements TraceExporter {
             .legend .l-root::before { background: var(--root); }
             .legend .l-llm::before { background: var(--llm); }
             .legend .l-tool::before { background: var(--tool); }
+            .legend .l-compact::before { background: var(--compact); }
             .legend .l-err::before { background: var(--err); }
             </style>
             </head>
@@ -169,6 +172,7 @@ public final class HtmlGanttExporter implements TraceExporter {
                 <span class="l-root">Agent</span>
                 <span class="l-llm">LLM</span>
                 <span class="l-tool">Tool</span>
+                <span class="l-compact">压缩</span>
                 <span class="l-err">Error</span>
               </div>
               <div class="toolbar">
@@ -190,6 +194,7 @@ public final class HtmlGanttExporter implements TraceExporter {
               if (!name) return 'turn';
               if (name.startsWith('Tool.')) return 'tool';
               if (name.startsWith('LLM.')) return 'llm';
+              if (name.startsWith('Context.')) return 'compact';
               if (name === 'Agent.Run') return 'root';
               return 'turn';
             }
@@ -236,13 +241,31 @@ public final class HtmlGanttExporter implements TraceExporter {
             }
 
             const summary = countAll(root);
+            const attrs = root.attributes || {};
+            function pct(v) {
+              return (v * 100).toFixed(1) + '%';
+            }
+            let observe = '';
+            if (attrs.compaction_count) {
+              observe += `<span>压缩 <strong>${attrs.compaction_count}</strong> 次 · 节省 <strong>${attrs.compaction_tokens_saved}</strong> tk</span>`;
+            }
+            if (typeof attrs.last_tool_definition_share === 'number') {
+              observe += `<span>工具定义占比 <strong>${pct(attrs.last_tool_definition_share)}</strong></span>`;
+            }
+            if (typeof attrs.tool_calls === 'number' && attrs.tool_calls > 0) {
+              const denied = attrs.permission_denials || 0;
+              const rate = typeof attrs.intercept_rate === 'number' ? '（' + pct(attrs.intercept_rate) + '）' : '';
+              observe += `<span>权限拦截 <strong>${denied}</strong>/${attrs.tool_calls}${rate}</span>`;
+            }
+            const cost = typeof attrs.estimated_cost_usd === 'number' ? attrs.estimated_cost_usd : summary.cost;
             document.getElementById('stats').innerHTML =
               `<span>Trace <strong>${(root.trace_id || '').slice(0, 12)}…</strong></span>` +
               `<span>总耗时 <strong>${fmtMs(totalMs)}</strong></span>` +
               `<span>Span <strong>${summary.n}</strong></span>` +
               `<span class="${summary.e ? 'err' : ''}">错误 <strong>${summary.e}</strong></span>` +
               (summary.tokens ? `<span>Tokens <strong>${summary.tokens}</strong></span>` : '') +
-              (summary.cost ? `<span>Cost <strong>${summary.cost.toFixed(6)}</strong></span>` : '');
+              (cost ? `<span>费用 <strong>$${cost.toFixed(6)}</strong></span>` : '') +
+              observe;
 
             function fmtMs(ms) {
               if (ms < 1000) return ms + 'ms';

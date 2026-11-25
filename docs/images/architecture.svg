@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="760" viewBox="0 0 760 760">
+  <style>
+    .card { fill: #f3f6fb; stroke: #e6ebf3; }
+    .title { font: 700 18px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #1c1c1c; text-anchor: middle; }
+    .sub { font: 400 15px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #5e6874; text-anchor: middle; }
+    .arrow { font: 400 18px "Segoe UI", sans-serif; fill: #c5ccd6; text-anchor: middle; }
+    .perm { fill: #ffffff; stroke: #e7ebf1; }
+    .pill { font: 700 13px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; text-anchor: middle; }
+    .cap { font: 400 14px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #4d565f; text-anchor: middle; }
+    .done { fill: #e7f6ee; stroke: #d7eee3; }
+    .note { font: 400 14px "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; fill: #8b939e; }
+  </style>
+  <rect width="760" height="760" fill="#ffffff"/>
+  <rect class="card" x="28" y="16" width="704" height="78" rx="12"/>
+  <text class="title" x="380" y="48">&#x5165;&#x53e3;&#x5c42;</text>
+  <text class="sub" x="380" y="74">CLI / Eval / &#x98de;&#x4e66; Bot</text>
+  <text class="arrow" x="380" y="118">&#x2193;</text>
+  <rect class="card" x="28" y="132" width="704" height="78" rx="12"/>
+  <text class="title" x="380" y="164">Harness.boot()</text>
+  <text class="sub" x="380" y="190">Provider &#x00b7; PermissionEngine &#x00b7; Registry &#x00b7; Middleware</text>
+  <text class="arrow" x="380" y="234">&#x2193;</text>
+  <rect class="card" x="28" y="248" width="704" height="78" rx="12"/>
+  <text class="title" x="380" y="280">Agent Loop</text>
+  <text class="sub" x="380" y="306">WorkingMemory &#x00b7; Compactor &#x00b7; LLM</text>
+  <text class="arrow" x="380" y="350">&#x2193;</text>
+  <rect class="card" x="28" y="364" width="704" height="78" rx="12"/>
+  <text class="title" x="380" y="396">Registry.execute()</text>
+  <text class="sub" x="380" y="422">&#x5de5;&#x5177;&#x8c03;&#x7528;&#x5206;&#x53d1;</text>
+  <text class="arrow" x="380" y="466">&#x2193;</text>
+  <rect class="perm" x="28" y="480" width="704" height="118" rx="12"/>
+  <text class="title" x="380" y="512">PermissionEngine</text>
+  <rect x="86" y="528" width="72" height="26" rx="13" fill="#e5f6ea"/>
+  <text class="pill" x="122" y="546" fill="#1f8a4c">ALLOW</text>
+  <rect x="344" y="528" width="58" height="26" rx="13" fill="#fff1e6"/>
+  <text class="pill" x="373" y="546" fill="#d4762c">ASK</text>
+  <rect x="600" y="528" width="64" height="26" rx="13" fill="#fdecec"/>
+  <text class="pill" x="632" y="546" fill="#d64545">DENY</text>
+  <text class="cap" x="122" y="576">&#x6267;&#x884c;&#x5de5;&#x5177;</text>
+  <text class="cap" x="373" y="576">&#x7b49;&#x5f85;&#x5ba1;&#x6279;</text>
+  <text class="cap" x="632" y="576">&#x62d2;&#x7edd;&#x8c03;&#x7528;</text>
+  <text class="arrow" x="380" y="622">&#x2193;</text>
+  <rect class="done" x="28" y="636" width="704" height="78" rx="12"/>
+  <text class="title" x="380" y="668">Tool Result &#x2192; RecoveryManager &#x2192; &#x4e0b;&#x4e00;&#x8f6e; Loop</text>
+  <text class="sub" x="380" y="694">Trace &#x8bb0;&#x5f55;&#x6267;&#x884c;&#x8fc7;&#x7a0b;</text>
+  <text class="note" x="28" y="742">&#x6ce8;&#x610f;&#xff1a;&#x8fd9;&#x5f20;&#x56fe;&#x8868;&#x8fbe;&#x7684;&#x662f;&#x903b;&#x8f91;&#x804c;&#x8d23;&#xff0c;&#x4e0d;&#x4ee3;&#x8868;&#x9700;&#x8981;&#x6309;&#x8fd9;&#x4e2a;&#x56fe;&#x91cd;&#x65b0;&#x62c6;&#x5206;&#x4ee3;&#x7801;&#x3002;</text>
+</svg>

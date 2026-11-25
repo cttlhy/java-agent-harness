@@ -3,7 +3,7 @@ spring:
     name: java-agent-harness
 
 javaagentharness:
-  # 计划模式：强制 PLAN.md / TODO.md 状态外化与断点续传
+  # 计划模式：todo_write 外化待办与任务契约；结清后归档到 .harness/state/<session>/tasks/
   plan-mode: ${JAVA_AGENT_HARNESS_PLAN_MODE:true}
   feishu:
     app-id: ${FEISHU_APP_ID:}

@@ -75,10 +75,16 @@ public final class ToolLatencyTracker implements Registry {
         long startNanos = System.nanoTime();
         try {
             ToolResult result = next.execute(toolCtx, call);
+            if (result.outcome() != null) {
+                span.addAttribute("outcome", result.outcome().name());
+            }
             if (result.isError()) {
                 span.recordError(result.output());
                 if (result.errorCode() != null) {
                     span.addAttribute("error_code", result.errorCode().name());
+                }
+                if (result.isUnknown()) {
+                    span.addAttribute("unknown_state", true);
                 }
             }
             return result;

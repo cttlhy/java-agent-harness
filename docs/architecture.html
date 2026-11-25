@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>java-agent-harness 运行时架构与控制流交互图</title>
+  <style>
+    :root {
+      --bg-page: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-subtle: #f1f5f9;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --text-primary: #0f172a;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+
+      --blue: #2563eb;
+      --blue-bg: #eff6ff;
+      --blue-border: #bfdbfe;
+
+      --teal: #0d9488;
+      --teal-bg: #f0fdfa;
+      --teal-border: #99f6e4;
+
+      --indigo: #4f46e5;
+      --indigo-bg: #eef2ff;
+      --indigo-border: #c7d2fe;
+
+      --amber: #d97706;
+      --amber-bg: #fffbeb;
+      --amber-border: #fde68a;
+
+      --rose: #e11d48;
+      --rose-bg: #fff1f2;
+      --rose-border: #fecdd3;
+
+      --sky: #0284c7;
+      --sky-bg: #f0f9ff;
+      --sky-border: #bae6fd;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background-color: var(--bg-page);
+      color: var(--text-primary);
+      line-height: 1.5;
+      padding: 24px;
+    }
+
+    .widget-shell {
+      max-width: 1440px;
+      margin: 0 auto;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.04);
+      overflow: hidden;
+    }
+
+    /* 顶部栏与胶囊筛选器 */
+    .widget-header {
+      padding: 18px 24px;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: #ffffff;
+    }
+
+    .widget-title h1 {
+      font-size: 17px;
+      font-weight: 600;
+      color: var(--text-primary);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .widget-title h1 .tag {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--blue);
+      background: var(--blue-bg);
+      border: 1px solid var(--blue-border);
+      padding: 1px 8px;
+      border-radius: 999px;
+    }
+
+    .widget-title p {
+      font-size: 12.5px;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+
+    .segmented-control {
+      display: inline-flex;
+      flex-wrap: wrap;
+      background: var(--bg-subtle);
+      padding: 4px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      gap: 4px;
+    }
+
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      padding: 6px 13px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .seg-btn:hover {
+      color: var(--text-primary);
+    }
+
+    .seg-btn.active {
+      background: #ffffff;
+      color: var(--blue);
+      font-weight: 600;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+    }
+
+    /* 主画布区域：上下留出顶弧与底弧通道 */
+    .diagram-viewport {
+      position: relative;
+      padding: 44px 24px 56px;
+      background: radial-gradient(#e2e8f0 1px, transparent 1px);
+      background-size: 20px 20px;
+      background-color: #fafbfc;
+      overflow-x: auto;
+    }
+
+    svg#topology-svg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      pointer-events: none;
+      z-index: 1;
+    }
+
+    .columns-grid {
+      position: relative;
+      display: grid;
+      grid-template-columns: repeat(5, minmax(225px, 1fr));
+      gap: 58px;
+      min-width: 1300px;
+      align-items: start;
+    }
+
+    .arch-column {
+      position: relative;
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .arch-column::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      border-radius: 12px;
+      background: rgba(255, 255, 255, 0.92);
+      border: 1px solid var(--border);
+      z-index: 0;
+      pointer-events: none;
+    }
+
+    /* 第 3、4 列预留内侧弧线通道，避免同列连线穿出列外与跨列线重叠 */
+    .arch-column.has-left-gutter {
+      padding-left: 34px;
+    }
+
+    .arch-column.has-right-gutter {
+      padding-right: 34px;
+    }
+
+    .col-header {
+      position: relative;
+      z-index: 2;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--text-muted);
+      letter-spacing: 0.3px;
+      padding-bottom: 8px;
+      border-bottom: 1px dashed var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .col-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+    }
+
+    /* 节点卡片 */
+    .node-card {
+      background: #ffffff;
+      border: 1.5px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+      transition: box-shadow 0.16s ease, border-color 0.16s ease, opacity 0.2s ease;
+      position: relative;
+      z-index: 2;
+      user-select: none;
+    }
+
+    .node-card:hover {
+      box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08);
+    }
+
+    .node-card.selected {
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.18), 0 4px 12px rgba(15, 23, 42, 0.06);
+    }
+
+    .node-card.neighbor {
+      border-color: var(--blue-border);
+      background: #fcfdff;
+    }
+
+    .node-card.dimmed {
+      opacity: 0.22;
+    }
+
+    /* 各层色系 */
+    .node-card[data-theme="blue"] { border-left: 3.5px solid var(--blue); }
+    .node-card[data-theme="blue"].selected { border-color: var(--blue); }
+    .node-card[data-theme="blue"] .node-chip { color: var(--blue); background: var(--blue-bg); }
+
+    .node-card[data-theme="teal"] { border-left: 3.5px solid var(--teal); }
+    .node-card[data-theme="teal"].selected { border-color: var(--teal); }
+    .node-card[data-theme="teal"] .node-chip { color: var(--teal); background: var(--teal-bg); }
+
+    .node-card[data-theme="indigo"] { border-left: 3.5px solid var(--indigo); }
+    .node-card[data-theme="indigo"].selected { border-color: var(--indigo); }
+    .node-card[data-theme="indigo"] .node-chip { color: var(--indigo); background: var(--indigo-bg); }
+
+    .node-card[data-theme="amber"] { border-left: 3.5px solid var(--amber); }
+    .node-card[data-theme="amber"].selected { border-color: var(--amber); }
+    .node-card[data-theme="amber"] .node-chip { color: var(--amber); background: var(--amber-bg); }
+
+    .node-card[data-theme="rose"] { border-left: 3.5px solid var(--rose); }
+    .node-card[data-theme="rose"].selected { border-color: var(--rose); }
+    .node-card[data-theme="rose"] .node-chip { color: var(--rose); background: var(--rose-bg); }
+
+    .node-card[data-theme="sky"] { border-left: 3.5px solid var(--sky); }
+    .node-card[data-theme="sky"].selected { border-color: var(--sky); }
+    .node-card[data-theme="sky"] .node-chip { color: var(--sky); background: var(--sky-bg); }
+
+    .node-chip {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 10.5px;
+      font-weight: 600;
+      padding: 1px 6px;
+      border-radius: 5px;
+      margin-bottom: 4px;
+    }
+
+    .node-name {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .node-summary {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      margin-top: 3px;
+      line-height: 1.4;
+    }
+
+    /* 连线样式 */
+    .edge-line {
+      fill: none;
+      stroke: #94a3b8;
+      stroke-width: 1.6;
+      transition: stroke 0.18s ease, opacity 0.18s ease, stroke-width 0.18s ease;
+    }
+
+    .edge-line.safety {
+      stroke: #f59e0b;
+      stroke-dasharray: 5 3;
+    }
+
+    .edge-line.recovery {
+      stroke: #f43f5e;
+      stroke-dasharray: 4 3;
+    }
+
+    .edge-line.highlight {
+      stroke: var(--blue);
+      stroke-width: 2.3;
+      opacity: 1 !important;
+    }
+
+    .edge-line.safety.highlight {
+      stroke: var(--amber);
+    }
+
+    .edge-line.recovery.highlight {
+      stroke: var(--rose);
+    }
+
+    .edge-line.dimmed {
+      opacity: 0.12;
+    }
+
+    .edge-tag {
+      font-size: 10.5px;
+      font-weight: 500;
+      fill: #475569;
+      paint-order: stroke;
+      stroke: #fafbfc;
+      stroke-width: 4.5px;
+      stroke-linejoin: round;
+      transition: opacity 0.18s ease, fill 0.18s ease;
+    }
+
+    .edge-tag.highlight {
+      fill: var(--text-primary);
+      font-weight: 600;
+      opacity: 1 !important;
+    }
+
+    .edge-tag.dimmed {
+      opacity: 0.12;
+    }
+
+    /* 图例条 */
+    .legend-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 24px;
+      background: #ffffff;
+      border-top: 1px solid var(--border);
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .legend-items {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .swatch {
+      width: 22px;
+      height: 2px;
+      background: #94a3b8;
+    }
+
+    .swatch.safety {
+      background: repeating-linear-gradient(90deg, #f59e0b 0 5px, transparent 5px 8px);
+    }
+
+    .swatch.recovery {
+      background: repeating-linear-gradient(90deg, #f43f5e 0 4px, transparent 4px 7px);
+    }
+
+    /* 底部详情检查器 */
+    .detail-drawer {
+      background: var(--bg-subtle);
+      border-top: 1px solid var(--border);
+      padding: 18px 24px;
+      display: grid;
+      grid-template-columns: 1.15fr 1.35fr;
+      gap: 24px;
+    }
+
+    @media (max-width: 900px) {
+      .detail-drawer {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .detail-main .meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+
+    .detail-layer-pill {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--indigo);
+      background: var(--indigo-bg);
+      border: 1px solid var(--indigo-border);
+      padding: 2px 9px;
+      border-radius: 999px;
+    }
+
+    .detail-code-pill {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12px;
+      color: var(--text-primary);
+      background: #ffffff;
+      border: 1px solid var(--border-strong);
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+
+    .detail-main h2 {
+      font-size: 16px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 6px;
+    }
+
+    .detail-main p {
+      font-size: 13px;
+      color: var(--text-secondary);
+      margin-bottom: 12px;
+    }
+
+    .relations-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      font-size: 12px;
+    }
+
+    .rel-group {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .rel-label {
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .rel-jump {
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      color: var(--text-primary);
+      font-size: 11.5px;
+      padding: 2px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+
+    .rel-jump:hover {
+      border-color: var(--blue);
+      color: var(--blue);
+      background: var(--blue-bg);
+    }
+
+    .detail-invariants {
+      background: #ffffff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+    }
+
+    .detail-invariants h3 {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+    }
+
+    .detail-invariants ul {
+      padding-left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+
+    .detail-invariants li {
+      font-size: 12.5px;
+      color: var(--text-primary);
+    }
+
+    .detail-invariants code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 11.5px;
+      background: var(--bg-subtle);
+      border: 1px solid var(--border);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--rose);
+    }
+  </style>
+</head>
+<body>
+
+<div class="widget-shell">
+  <!-- 顶部标题与筛选控制 -->
+  <div class="widget-header">
+    <div class="widget-title">
+      <h1>
+        java-agent-harness 运行时架构与控制流交互图
+        <span class="tag">Java 17 Runtime</span>
+      </h1>
+      <p>悬停节点高亮上下游调用链路 · 点击卡片固定查看类落点与可测不变量 · 点击下方关联标签可跳转追踪</p>
+    </div>
+    <div class="segmented-control" id="filter-controls">
+      <button class="seg-btn active" data-filter="all">全部链路</button>
+      <button class="seg-btn" data-filter="context">上下文与预算治理</button>
+      <button class="seg-btn" data-filter="safety">安全沙箱与权限拦截</button>
+      <button class="seg-btn" data-filter="sched">调度与可观测链路</button>
+    </div>
+  </div>
+
+  <!-- 五层拓扑画布 -->
+  <div class="diagram-viewport" id="viewport">
+    <svg id="topology-svg">
+      <defs>
+        <marker id="arrow-normal" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+          <path d="M0,0.5 L6.5,3.5 L0,6.5 Z" fill="#94a3b8" />
+        </marker>
+        <marker id="arrow-active" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+          <path d="M0,0.5 L6.5,3.5 L0,6.5 Z" fill="#2563eb" />
+        </marker>
+        <marker id="arrow-safety" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+          <path d="M0,0.5 L6.5,3.5 L0,6.5 Z" fill="#d97706" />
+        </marker>
+        <marker id="arrow-recovery" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto">
+          <path d="M0,0.5 L6.5,3.5 L0,6.5 Z" fill="#e11d48" />
+        </marker>
+      </defs>
+    </svg>
+
+    <div class="columns-grid" id="columns-grid">
+      <!-- 第 1 列：入口适配层 -->
+      <div class="arch-column">
+        <div class="col-header">
+          <span>1. 入口适配层</span>
+          <span class="col-dot" style="background: var(--blue);"></span>
+        </div>
+
+        <div class="node-card" id="n-cli" data-theme="blue" data-groups="all,sched">
+          <span class="node-chip">CLI</span>
+          <div class="node-name">CLI 命令行入口</div>
+          <div class="node-summary">参数解析、本地终端审批交互</div>
+        </div>
+
+        <div class="node-card" id="n-feishu" data-theme="blue" data-groups="all,sched,safety">
+          <span class="node-chip">FeishuApplication</span>
+          <div class="node-name">飞书 Bot 入口</div>
+          <div class="node-summary">固定 ask 模式、/cancel 与 approve 审批</div>
+        </div>
+
+        <div class="node-card" id="n-eval" data-theme="blue" data-groups="all,sched">
+          <span class="node-chip">BenchmarkApplication</span>
+          <div class="node-name">Eval 评测器</div>
+          <div class="node-summary">12 个 YAML 用例对比 baseline.json</div>
+        </div>
+      </div>
+
+      <!-- 第 2 列：调度与装配层 -->
+      <div class="arch-column">
+        <div class="col-header">
+          <span>2. 调度与装配层</span>
+          <span class="col-dot" style="background: var(--teal);"></span>
+        </div>
+
+        <div class="node-card" id="n-boot" data-theme="teal" data-groups="all,sched,context,safety">
+          <span class="node-chip">Harness.boot()</span>
+          <div class="node-name">Runtime 统一装配</div>
+          <div class="node-summary">装配 Provider / PermissionEngine / Middleware</div>
+        </div>
+
+        <div class="node-card" id="n-sched" data-theme="teal" data-groups="all,sched">
+          <span class="node-chip">WorkspaceTaskScheduler</span>
+          <div class="node-name">工作区任务调度器</div>
+          <div class="node-summary">按 workDir 分组，同目录串行 REJECT_IF_BUSY</div>
+        </div>
+      </div>
+
+      <!-- 第 3 列：核心循环与治理层 -->
+      <div class="arch-column has-left-gutter">
+        <div class="col-header">
+          <span>3. 核心循环与治理层</span>
+          <span class="col-dot" style="background: var(--indigo);"></span>
+        </div>
+
+        <div class="node-card selected" id="n-loop" data-theme="indigo" data-groups="all,context,safety,sched">
+          <span class="node-chip">engine/Loop</span>
+          <div class="node-name">Loop 核心循环</div>
+          <div class="node-summary">调模型 → 工具调用 → 回填观察 → 收尾</div>
+        </div>
+
+        <div class="node-card" id="n-memory" data-theme="indigo" data-groups="all,context">
+          <span class="node-chip">WorkingMemory &amp; Compactor</span>
+          <div class="node-name">窗口截断与水位压缩</div>
+          <div class="node-summary">剔除孤立 ToolResult · hard 水位写 summary.md</div>
+        </div>
+
+        <div class="node-card" id="n-budget" data-theme="indigo" data-groups="all,context">
+          <span class="node-chip">RunBudget &amp; ReminderInjector</span>
+          <div class="node-name">费用熔断与打断提示</div>
+          <div class="node-summary">Token/费用熔断 · 重复失败注入打断提示</div>
+        </div>
+
+        <div class="node-card" id="n-todo" data-theme="indigo" data-groups="all,context">
+          <span class="node-chip">TodoStore &amp; ToolGate</span>
+          <div class="node-name">Plan 门控与目标复诵</div>
+          <div class="node-summary">未完成待办拦截收尾 · 多轮停滞复诵目标</div>
+        </div>
+      </div>
+
+      <!-- 第 4 列：工具执行与安全沙箱层 -->
+      <div class="arch-column has-right-gutter">
+        <div class="col-header">
+          <span>4. 安全中间件与沙箱层</span>
+          <span class="col-dot" style="background: var(--amber);"></span>
+        </div>
+
+        <div class="node-card" id="n-mw" data-theme="amber" data-groups="all,safety">
+          <span class="node-chip">Registry.execute()</span>
+          <div class="node-name">权限裁决中间件</div>
+          <div class="node-summary">热加载 safety-policy.yml · auto/ask/deny 裁决</div>
+        </div>
+
+        <div class="node-card" id="n-file" data-theme="amber" data-groups="all,safety">
+          <span class="node-chip">WorkspacePaths</span>
+          <div class="node-name">工作区文件工具组</div>
+          <div class="node-summary">路径校验 · 指纹防覆盖 · 写后回读 · 大输出转存</div>
+        </div>
+
+        <div class="node-card" id="n-ext" data-theme="amber" data-groups="all,safety">
+          <span class="node-chip">bash / subagent / board</span>
+          <div class="node-name">扩展与隔离工具组</div>
+          <div class="node-summary">bash 正则策略 · 只读子代理 · 共享黑板</div>
+        </div>
+
+        <div class="node-card" id="n-rec" data-theme="rose" data-groups="all,safety,context">
+          <span class="node-chip">RecoveryManager</span>
+          <div class="node-name">错误码恢复引擎</div>
+          <div class="node-summary">按 ToolErrorCode 补提示 · 超时禁止原样重试</div>
+        </div>
+      </div>
+
+      <!-- 第 5 列：可观测与回归评测层 -->
+      <div class="arch-column">
+        <div class="col-header">
+          <span>5. 可观测与回放层</span>
+          <span class="col-dot" style="background: var(--sky);"></span>
+        </div>
+
+        <div class="node-card" id="n-trace" data-theme="sky" data-groups="all,sched">
+          <span class="node-chip">HtmlGanttExporter &amp; OTLP</span>
+          <div class="node-name">Trace 与 OTLP 导出器</div>
+          <div class="node-summary">产出 Trace JSON / trace-replay.html / .otlp.json</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 图例 -->
+  <div class="legend-bar">
+    <div class="legend-items">
+      <span class="legend-item"><i class="swatch"></i> 主干控制与数据流</span>
+      <span class="legend-item"><i class="swatch safety"></i> 权限策略拦截与工具路由</span>
+      <span class="legend-item"><i class="swatch recovery"></i> 结构化错误码恢复回流</span>
+    </div>
+    <span>提示：点击空白画布可恢复当前筛选视图</span>
+  </div>
+
+  <!-- 底部详情面板 -->
+  <div class="detail-drawer">
+    <div class="detail-main">
+      <div class="meta-row">
+        <span class="detail-layer-pill" id="d-layer">核心循环与治理层</span>
+        <span class="detail-code-pill" id="d-code">engine/Loop.java</span>
+      </div>
+      <h2 id="d-title">Loop 核心循环</h2>
+      <p id="d-desc">Runtime 唯一主循环：将裁剪后的上下文发送给模型；无工具调用则经 ToolGate 校验后收敛收尾；有工具调用则路由至 Registry 中间件执行并回填观察结果。</p>
+      <div class="relations-row" id="d-relations"></div>
+    </div>
+    <div class="detail-invariants">
+      <h3>核心不变量与可测断言</h3>
+      <ul id="d-list"></ul>
+    </div>
+  </div>
+</div>
+
+<script>
+  const DETAILS = {
+    "n-cli": {
+      short: "CLI 入口",
+      layer: "入口适配层",
+      code: "cli/CliApplication.java",
+      title: "CLI 命令行入口",
+      desc: "解析 -prompt、-dir、-session、-continue、-plan、-permission-mode 等参数，并在 ask 模式下负责本地终端人工确认交互。",
+      invariants: [
+        "默认 permission-mode 为 auto（仍受 deny_patterns 拦截）",
+        "支持通过 -continue 续接当前工作区最近一次 CLI 会话"
+      ]
+    },
+    "n-feishu": {
+      short: "飞书 Bot",
+      layer: "入口适配层",
+      code: "feishu/FeishuApplication.java",
+      title: "飞书 Bot 入口",
+      desc: "接入飞书消息事件，将任务提交至 WorkspaceTaskScheduler，支持 /cancel 中止任务及 approve / reject <taskId> 处理审批。",
+      invariants: [
+        "飞书渠道强制锁定 ask 模式，高危调用必须经人工审批确认",
+        "支持配置 FEISHU_BOT_OPEN_ID 在多机器人群聊中精确匹配 @"
+      ]
+    },
+    "n-eval": {
+      short: "Eval 评测器",
+      layer: "入口适配层",
+      code: "eval/BenchmarkApplication.java",
+      title: "Eval 回归评测器",
+      desc: "批量执行 eval/cases/ 下 12 个 YAML 用例（覆盖文件读写、Shell 管道、错误恢复等），默认锁定 glm-4.7 与基线对比。",
+      invariants: [
+        "开启 --compare-baseline 且出现回归时，进程以非零状态码退出",
+        "固定评测模型版本，确保对比的是 Harness 改动而非模型波动"
+      ]
+    },
+    "n-boot": {
+      short: "Harness.boot()",
+      layer: "调度与装配层",
+      code: "core/Harness.java",
+      title: "Harness.boot() 统一装配",
+      desc: "三端共用的运行时工厂方法，统一初始化 LLM Provider（含 fallback 机制）、PermissionEngine、Middleware 与 Loop 实例。",
+      invariants: [
+        "CLI、飞书、Eval 三个入口共享同一套确定性 Runtime 边界",
+        "-no-fallback 开关优先级高于所有 fallback 环境变量"
+      ]
+    },
+    "n-sched": {
+      short: "任务调度器",
+      layer: "调度与装配层",
+      code: "scheduler/WorkspaceTaskScheduler.java",
+      title: "WorkspaceTaskScheduler 任务调度器",
+      desc: "位于 Dispatcher 与 Loop 之间，按 workDir 路径分组调度；Loop 本身对任务队列完全无感知。",
+      invariants: [
+        "同目录串行执行、不同目录完全并行",
+        "默认策略 REJECT_IF_BUSY：目录忙时直接拒绝新指令，防止现场变更导致过期指令误操作"
+      ]
+    },
+    "n-loop": {
+      short: "Loop 核心循环",
+      layer: "核心循环与治理层",
+      code: "engine/Loop.java",
+      title: "Loop 核心循环",
+      desc: "Runtime 唯一主循环：调模型 → 没有工具调用就经 ToolGate 校验收尾 → 有调用就执行并回填观察 → 再问模型。",
+      invariants: [
+        "不替模型写死编排流程，一切决策均通过工具调用（ToolCall）表达",
+        "runSub() 为子代理创建独立受限上下文循环，防止污染主对话"
+      ]
+    },
+    "n-memory": {
+      short: "窗口与压缩",
+      layer: "核心循环与治理层",
+      code: "engine/WorkingMemory.java · engine/Compactor.java",
+      title: "WorkingMemory & Compactor",
+      desc: "WorkingMemory 按 token 预算从新到旧取窗口并保留首条用户请求；Compactor 仅在触发 hard 水位时压缩历史。",
+      invariants: [
+        "尾部截断后丢弃开头缺少对应调用的孤立 ToolResult，确保符合 API 协议",
+        "未到 hard 水位不动历史前缀，最大限度保持 Prompt Cache 命中",
+        "压缩内容追加到 .harness/state/<session>/summary.md，回注上限 2000 字"
+      ]
+    },
+    "n-budget": {
+      short: "熔断与打断",
+      layer: "核心循环与治理层",
+      code: "engine/RunBudget.java · engine/ReminderInjector.java",
+      title: "RunBudget & ReminderInjector",
+      desc: "RunBudget 以费用与 Token 消耗为主执行硬熔断；ReminderInjector 监控连续重复失败并注入打断提示。",
+      invariants: [
+        "达到费用或 Token 预算阈值立即熔断，防止模型失控反复烧钱",
+        "连续多次同类工具报错时注入打断提示，迫使模型切换策略"
+      ]
+    },
+    "n-todo": {
+      short: "Plan 门控",
+      layer: "核心循环与治理层",
+      code: "tools/TodoStore.java · engine/ToolGate.java",
+      title: "TodoStore & ToolGate",
+      desc: "在 Plan 模式（-plan）下通过 todo_write 维护任务清单（todos.json），并在模型试图提前结束时执行门控检查。",
+      invariants: [
+        "存在未完成待办项时，ToolGate 拦截模型的直接文本收尾请求",
+        "待办状态连续多轮无变化时，自动复诵原始目标防止任务烂尾"
+      ]
+    },
+    "n-mw": {
+      short: "权限中间件",
+      layer: "安全中间件与沙箱层",
+      code: "tools/Registry.java · safety/PermissionEngine.java",
+      title: "Registry.execute() 权限裁决中间件",
+      desc: "挂载在工具统一执行入口的拦截器，每次工具调用前读取 .harness/safety-policy.yml 执行放行、审批或拒绝裁决。",
+      invariants: [
+        "deny_patterns 在 auto / ask / deny 三种模式下均直接拒绝",
+        "策略文件修改保存后，下一次工具调用立即热生效，无需重启"
+      ]
+    },
+    "n-file": {
+      short: "文件工具组",
+      layer: "安全中间件与沙箱层",
+      code: "tools/WorkspacePaths.java (read_file / write_file / edit_file)",
+      title: "工作区文件工具组",
+      desc: "路径统一经过 WorkspacePaths.resolveInside 校验；超大输出自动落盘至 .harness/artifacts/ 并在上下文中仅留引用。",
+      invariants: [
+        "../、绝对路径及指向工作区外的符号链接一律返回 PATH_ESCAPE，不碰磁盘",
+        "edit_file 写入前核对 read_file 记录的内容指纹，外部改过返回 EDIT_FILE_STALE",
+        "write_file / edit_file 写完自动回读校验，内容不一致返回 POST_CHECK_FAILED"
+      ]
+    },
+    "n-ext": {
+      short: "扩展与隔离工具",
+      layer: "安全中间件与沙箱层",
+      code: "bash · subagent · parallel_subagent · read/post_board",
+      title: "扩展与隔离工具组",
+      desc: "提供 Shell 命令执行、单/并行只读子代理派生，以及基于 .harness/board/ 的多智能体共享黑板协作。",
+      invariants: [
+        "bash 工作目录在 workDir 但无文件系统沙箱，依赖 safety-policy.yml 正则防线",
+        "subagent 仅配备只读工具集，物理隔离对工作区文件的写入风险"
+      ]
+    },
+    "n-rec": {
+      short: "错误码恢复",
+      layer: "安全中间件与沙箱层",
+      code: "engine/RecoveryManager.java · tools/ToolErrorCode.java",
+      title: "RecoveryManager 错误码恢复引擎",
+      desc: "每次工具失败均映射为结构化 ToolErrorCode，恢复管理器严格依据错误码补充恢复提示，不解析自然语言报错文本。",
+      invariants: [
+        "超时和中断被判定为「状态未知」：操作可能已经生效",
+        "状态未知时禁止原样重试，强制模型先用只读手段确认现状"
+      ]
+    },
+    "n-trace": {
+      short: "Trace & OTLP",
+      layer: "可观测与回放层",
+      code: "trace/HtmlGanttExporter.java · trace/OtlpExporter.java",
+      title: "Trace 与 OTLP 导出器",
+      desc: "每次任务运行同步输出 Trace JSON、交互式 HTML 甘特图及 .otlp.json；配置 OTLP 端点后自动推送远端采集系统。",
+      invariants: [
+        "浏览器打开 {workDir}/.harness/traces/trace-replay.html 可按错误码过滤并展开参数",
+        "设置 OTEL_EXPORTER_OTLP_ENDPOINT 时自动追加 /v1/traces 异步上报"
+      ]
+    }
+  };
+
+  const FILTER_DEFAULT_NODE = {
+    all: "n-loop",
+    context: "n-memory",
+    safety: "n-mw",
+    sched: "n-sched"
+  };
+
+  const EDGES = [
+    { from: "n-cli", to: "n-boot", label: "装配", groups: ["all", "sched"], kind: "normal", mode: "col" },
+    { from: "n-feishu", to: "n-boot", label: "装配", groups: ["all", "sched", "safety"], kind: "normal", mode: "col" },
+    { from: "n-eval", to: "n-boot", label: "装配", groups: ["all", "sched"], kind: "normal", mode: "col" },
+    { from: "n-feishu", to: "n-sched", label: "入队", groups: ["all", "sched"], kind: "normal", mode: "col" },
+    { from: "n-boot", to: "n-loop", label: "构建", groups: ["all", "sched", "context", "safety"], kind: "normal", mode: "col" },
+    { from: "n-sched", to: "n-loop", label: "串行调度", groups: ["all", "sched"], kind: "normal", mode: "col" },
+
+    { from: "n-loop", to: "n-memory", label: "窗口/压缩", groups: ["all", "context"], kind: "normal", mode: "v-down" },
+    { from: "n-loop", to: "n-budget", label: "熔断", groups: ["all", "context"], kind: "normal", mode: "left-arc", bulge: 12 },
+    { from: "n-loop", to: "n-todo", label: "门控", groups: ["all", "context"], kind: "normal", mode: "left-arc", bulge: 22 },
+
+    { from: "n-loop", to: "n-mw", label: "ToolCall", groups: ["all", "safety"], kind: "safety", mode: "col" },
+    { from: "n-mw", to: "n-file", label: "放行", groups: ["all", "safety"], kind: "safety", mode: "v-down" },
+    { from: "n-mw", to: "n-ext", label: "放行", groups: ["all", "safety"], kind: "safety", mode: "right-arc", bulge: 12 },
+
+    { from: "n-file", to: "n-rec", label: "ErrorCode", groups: ["all", "safety", "context"], kind: "recovery", mode: "right-arc", bulge: 22 },
+    { from: "n-ext", to: "n-rec", label: "超时/异常", groups: ["all", "safety", "context"], kind: "recovery", mode: "v-down" },
+    { from: "n-rec", to: "n-loop", label: "恢复提示回流", groups: ["all", "safety", "context"], kind: "recovery", mode: "bottom-arc" },
+
+    { from: "n-loop", to: "n-trace", label: "Span & Trace 导出", groups: ["all", "sched"], kind: "normal", mode: "top-arc" }
+  ];
+
+  let activeFilter = "all";
+  let selectedId = "n-loop";
+  let hoveredId = null;
+
+  function rectRel(el, base, viewport) {
+    const r = el.getBoundingClientRect();
+    const ox = viewport.scrollLeft - base.left;
+    const oy = viewport.scrollTop - base.top;
+    return {
+      left: r.left + ox,
+      right: r.right + ox,
+      top: r.top + oy,
+      bottom: r.bottom + oy,
+      cx: r.left + ox + r.width / 2,
+      cy: r.top + oy + r.height / 2
+    };
+  }
+
+  function renderEdges() {
+    const viewport = document.getElementById("viewport");
+    const svg = document.getElementById("topology-svg");
+    const base = viewport.getBoundingClientRect();
+
+    svg.setAttribute("width", viewport.scrollWidth);
+    svg.setAttribute("height", viewport.scrollHeight);
+
+    const defs = svg.querySelector("defs").outerHTML;
+    svg.innerHTML = defs;
+
+    EDGES.forEach((edge, i) => {
+      const elA = document.getElementById(edge.from);
+      const elB = document.getElementById(edge.to);
+      if (!elA || !elB) return;
+
+      const a = rectRel(elA, base, viewport);
+      const b = rectRel(elB, base, viewport);
+      let d = "", lx = 0, ly = 0, anchor = "middle";
+
+      if (edge.mode === "col") {
+        const x1 = a.right, y1 = a.cy;
+        const x2 = b.left, y2 = b.cy;
+        const mx = (x1 + x2) / 2;
+        d = `M ${x1} ${y1} C ${mx} ${y1}, ${mx} ${y2}, ${x2} ${y2}`;
+        lx = mx;
+        ly = y1 + (y2 >= y1 ? 12 : -12);
+      } else if (edge.mode === "v-down") {
+        const x1 = a.cx, y1 = a.bottom;
+        const x2 = b.cx, y2 = b.top;
+        d = `M ${x1} ${y1} L ${x2} ${y2}`;
+        lx = Math.min(a.left, b.left) - 6;
+        ly = (y1 + y2) / 2;
+        anchor = "end";
+      } else if (edge.mode === "left-arc") {
+        const x1 = a.left, y1 = a.cy + (edge.bulge > 15 ? 8 : -4);
+        const x2 = b.left, y2 = b.cy;
+        const cx = x1 - edge.bulge;
+        d = `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`;
+        lx = cx - 4;
+        ly = (y1 + y2) / 2;
+        anchor = "end";
+      } else if (edge.mode === "right-arc") {
+        const x1 = a.right, y1 = a.cy + (edge.bulge > 15 ? 6 : 0);
+        const x2 = b.right, y2 = b.cy;
+        const cx = x1 + edge.bulge;
+        d = `M ${x1} ${y1} C ${cx} ${y1}, ${cx} ${y2}, ${x2} ${y2}`;
+        lx = cx + 4;
+        ly = (y1 + y2) / 2;
+        anchor = "start";
+      } else if (edge.mode === "top-arc") {
+        const x1 = a.cx, y1 = a.top;
+        const x2 = b.cx, y2 = b.top;
+        const topY = 18;
+        d = `M ${x1} ${y1} C ${x1} ${topY}, ${x2} ${topY}, ${x2} ${y2}`;
+        lx = (x1 + x2) / 2;
+        ly = 14;
+      } else if (edge.mode === "bottom-arc") {
+        // 跨层回流走底部通道，再沿目标列左侧空隙进入，避免从该列卡片中间穿上去
+        const x1 = a.cx, y1 = a.bottom;
+        const x2 = b.left, y2 = b.cy;
+        const lane = y1 + 30;
+        const gx = x2 - 46;
+        d = `M ${x1} ${y1} L ${x1} ${lane} L ${gx} ${lane} L ${gx} ${y2} L ${x2} ${y2}`;
+        lx = (x1 + gx) / 2;
+        ly = lane - 10;
+      }
+
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", d);
+      path.setAttribute("class", `edge-line ${edge.kind}`);
+      path.dataset.idx = i;
+      svg.appendChild(path);
+
+      if (edge.label) {
+        const text = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        text.setAttribute("x", lx);
+        text.setAttribute("y", ly);
+        text.setAttribute("text-anchor", anchor);
+        text.setAttribute("class", "edge-tag");
+        text.dataset.idx = i;
+        text.textContent = edge.label;
+        svg.appendChild(text);
+      }
+    });
+
+    updateHighlights();
+  }
+
+  function getMarkerForEdge(edge, isHighlight) {
+    if (edge.kind === "safety") return "url(#arrow-safety)";
+    if (edge.kind === "recovery") return "url(#arrow-recovery)";
+    return isHighlight ? "url(#arrow-active)" : "url(#arrow-normal)";
+  }
+
+  function nodeInActiveFilter(id) {
+    if (activeFilter === "all") return true;
+    const el = document.getElementById(id);
+    return !!el && el.dataset.groups.split(",").includes(activeFilter);
+  }
+
+  // 跨层连线只在两端节点都属于当前筛选时保留，避免从已变淡的层里拉出一条亮线
+  function edgeInActiveFilter(edge) {
+    if (activeFilter === "all") return true;
+    return edge.groups.includes(activeFilter)
+      && nodeInActiveFilter(edge.from)
+      && nodeInActiveFilter(edge.to);
+  }
+
+  function updateHighlights() {
+    const cards = document.querySelectorAll(".node-card");
+    const lines = document.querySelectorAll(".edge-line");
+    const tags = document.querySelectorAll(".edge-tag");
+
+    if (hoveredId) {
+      const related = new Set([hoveredId]);
+      EDGES.forEach((e, i) => {
+        const hit = (e.from === hoveredId || e.to === hoveredId) && edgeInActiveFilter(e);
+        if (hit) {
+          related.add(e.from);
+          related.add(e.to);
+        }
+        lines[i]?.classList.toggle("highlight", hit);
+        lines[i]?.classList.toggle("dimmed", !hit);
+        lines[i]?.setAttribute("marker-end", getMarkerForEdge(e, hit));
+        tags[i]?.classList.toggle("highlight", hit);
+        tags[i]?.classList.toggle("dimmed", !hit);
+      });
+
+      cards.forEach(c => {
+        const isRel = related.has(c.id);
+        c.classList.toggle("dimmed", !isRel);
+        c.classList.toggle("neighbor", isRel && c.id !== hoveredId && c.id !== selectedId);
+      });
+      return;
+    }
+
+    cards.forEach(c => {
+      const groups = c.dataset.groups.split(",");
+      c.classList.toggle("dimmed", !groups.includes(activeFilter));
+      c.classList.remove("neighbor");
+    });
+
+    EDGES.forEach((e, i) => {
+      const on = edgeInActiveFilter(e);
+      const isSelectedEdge = on && (e.from === selectedId || e.to === selectedId);
+      lines[i]?.classList.toggle("highlight", isSelectedEdge);
+      lines[i]?.classList.toggle("dimmed", !on);
+      lines[i]?.setAttribute("marker-end", getMarkerForEdge(e, isSelectedEdge));
+      tags[i]?.classList.toggle("highlight", isSelectedEdge);
+      tags[i]?.classList.toggle("dimmed", !on);
+    });
+  }
+
+  function escapeHtml(value) {
+    return value.replace(/[&<>"']/g, ch => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      "\"": "&quot;",
+      "'": "&#39;"
+    }[ch]));
+  }
+
+  function selectCard(id) {
+    const el = document.getElementById(id);
+    const data = DETAILS[id];
+    if (!el || !data) return;
+
+    // 若点击的节点不在当前筛选组内，自动切回「全部链路」避免选中节点处于半透明置灰状态
+    const groups = el.dataset.groups.split(",");
+    if (!groups.includes(activeFilter)) {
+      activeFilter = "all";
+      document.querySelectorAll(".seg-btn").forEach(b => {
+        b.classList.toggle("active", b.dataset.filter === "all");
+      });
+    }
+
+    selectedId = id;
+    document.querySelectorAll(".node-card").forEach(c => c.classList.remove("selected"));
+    el.classList.add("selected");
+    el.scrollIntoView({ block: "nearest", inline: "nearest" });
+
+    document.getElementById("d-layer").textContent = data.layer;
+    document.getElementById("d-code").textContent = data.code;
+    document.getElementById("d-title").textContent = data.title;
+    document.getElementById("d-desc").textContent = data.desc;
+    document.getElementById("d-list").innerHTML = data.invariants.map(item => `<li>${escapeHtml(item)}</li>`).join("");
+
+    // 生成上下游可点击跳转标签
+    const upstream = EDGES.filter(e => e.to === id).map(e => e.from);
+    const downstream = EDGES.filter(e => e.from === id).map(e => e.to);
+    const relContainer = document.getElementById("d-relations");
+    let relHtml = "";
+
+    if (upstream.length) {
+      relHtml += `<div class="rel-group"><span class="rel-label">上游输入：</span>` +
+        upstream.map(uid => `<button class="rel-jump" data-jump="${uid}">← ${DETAILS[uid].short}</button>`).join("") +
+        `</div>`;
+    }
+    if (downstream.length) {
+      relHtml += `<div class="rel-group"><span class="rel-label">下游流向：</span>` +
+        downstream.map(did => `<button class="rel-jump" data-jump="${did}">${DETAILS[did].short} →</button>`).join("") +
+        `</div>`;
+    }
+    relContainer.innerHTML = relHtml;
+
+    relContainer.querySelectorAll(".rel-jump").forEach(btn => {
+      btn.addEventListener("click", () => selectCard(btn.dataset.jump));
+    });
+
+    updateHighlights();
+  }
+
+  document.querySelectorAll(".seg-btn").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".seg-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      activeFilter = btn.dataset.filter;
+
+      // 切换筛选时，若当前选中节点不属于该筛选组，自动切换到该组的核心节点
+      const currentEl = document.getElementById(selectedId);
+      if (currentEl && !currentEl.dataset.groups.split(",").includes(activeFilter)) {
+        selectCard(FILTER_DEFAULT_NODE[activeFilter] || "n-loop");
+      } else {
+        updateHighlights();
+      }
+    });
+  });
+
+  document.querySelectorAll(".node-card").forEach(card => {
+    card.addEventListener("click", e => {
+      e.stopPropagation();
+      selectCard(card.id);
+    });
+    card.addEventListener("mouseenter", () => {
+      hoveredId = card.id;
+      updateHighlights();
+    });
+    card.addEventListener("mouseleave", () => {
+      hoveredId = null;
+      updateHighlights();
+    });
+  });
+
+  document.getElementById("viewport").addEventListener("click", () => {
+    hoveredId = null;
+    updateHighlights();
+  });
+
+  // 初始化默认选中节点与动态尺寸监听
+  selectCard("n-loop");
+
+  const gridEl = document.getElementById("columns-grid");
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => renderEdges()).observe(gridEl);
+  }
+  window.addEventListener("load", renderEdges);
+  window.addEventListener("resize", renderEdges);
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(renderEdges);
+  }
+</script>
+
+</body>
+</html>

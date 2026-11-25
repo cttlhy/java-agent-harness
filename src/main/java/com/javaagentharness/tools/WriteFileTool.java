@@ -95,7 +95,8 @@ public class WriteFileTool implements BaseTool {
                     e);
         }
 
-        return String.format("成功将内容写入到文件: %s", input.path());
+        String post = WritebackVerifier.requireExact(context, fullPath, input.content(), input.path());
+        return String.format("成功将内容写入到文件: %s\n%s", input.path(), post);
     }
 
     private record WriteFileArgs(String path, String content) {

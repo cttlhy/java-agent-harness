@@ -39,7 +39,8 @@ public final class PromptComposer {
             2. 创建新文件时，务必使用 write_file，并同时提供 path 和 content 参数。
             3. 编辑文件前务必先读取现有文件，以理解上下文。
             4. 无论何时你需要写代码或创建文件，都要直接使用 write_file 工具。
-            5. 遇到工具执行报错时，仔细阅读 stderr，尝试自己修正命令并重试。
+            5. 遇到工具执行报错时，仔细阅读 stderr 与错误码。若提示状态未知（超时/中断），
+               禁止原样重试，先用只读手段查证副作用是否已发生。
             6. 始终用中文回复，以便传达你的进展和想法。
             7. 技能采用渐进披露：System Prompt 只含技能索引。任务匹配某技能 description 时，
                必须先用 read_file 读取其 path 对应的 SKILL.md，再严格按正文执行；禁止在未命中时批量预读技能正文。
@@ -51,6 +52,9 @@ public final class PromptComposer {
             本模式已启用 `todo_write` 工具。请用它维护待办列表（id / content / status），
             而不是自行创建 PLAN.md / TODO.md。每完成一步立即更新对应项的 status。
             系统会在每轮上下文中重新注入当前待办快照，你无需靠记忆回忆进度。
+            还有未完成待办时不要直接宣布完成：系统会拦截一次，要求先更新 todo_write 或说明原因。
+            连续多轮调用工具却不改变待办时，系统会把原始目标和当前待办再念一遍，请回到当前项，
+            不要为了局部细节继续深挖。
             """;
 
     private final String workDir;

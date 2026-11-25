@@ -72,7 +72,21 @@ class RecoveryManagerTest {
 
         String enhanced = recoveryManager.analyzeAndInject(
                 ToolErrorCode.BASH_TIMEOUT, output);
-        assertTrue(enhanced.contains("nohup"));
+        assertTrue(enhanced.contains("禁止原样重试"));
+        assertTrue(enhanced.contains("只读"));
+    }
+
+    @Test
+    void unknownOutcomeDoesNotAskBlindRetry() {
+        ToolResult unknown = ToolResult.unknown(
+                "call-timeout",
+                "[警告: 命令执行超时]",
+                ToolErrorCode.BASH_TIMEOUT);
+        String enhanced = recoveryManager.analyzeAndInject(unknown);
+        assertTrue(unknown.isError());
+        assertTrue(unknown.isUnknown());
+        assertTrue(enhanced.contains("禁止原样重试"));
+        assertFalse(enhanced.contains("不要阻塞主线程"));
     }
 
     @Test

@@ -26,6 +26,7 @@ import java.util.Set;
  *   <li>工具成功：只清除该指纹（及 bash 粗指纹）的失败计数，不影响其它指纹</li>
  *   <li>bash：额外按命令动词做粗粒度失败累计，防止「换参数死磕」；
  *       探查型动词（grep/ls/kubectl 等）不走粗指纹，仅精确指纹累计</li>
+ *   <li>待办指纹连续 {@link #STAGNATION_TURNS} 轮不变：复诵一次原始目标和当前待办，不硬停</li>
  * </ul>
  * <p>探索期成本由 {@link RunBudget}（费用 / token，回合可选）兜底，不再按「有无写入」判定空转。
  */
@@ -38,6 +39,12 @@ public final class ReminderInjector {
 
     /** 触发硬停的失败次数（Reminder 已被忽略后继续死磕） */
     public static final int HALT_THRESHOLD = 5;
+
+    /**
+     * 连续这么多轮工具调用后待办指纹仍不变，就复诵一次目标。
+     * 几轮探索是正常的；再不变，说明注意力离开了当前待办。
+     */
+    public static final int STAGNATION_TURNS = 4;
 
     public enum Kind {
         NONE,
@@ -78,6 +85,13 @@ public final class ReminderInjector {
     /** bash 命令动词级粗指纹失败计数 */
     private final Map<String, Integer> coarseFailures = new HashMap<>();
     private final Set<String> nudgedCoarseFingerprints = new HashSet<>();
+
+    /** 上一轮看到的待办指纹；空表示当前没有待办。 */
+    private String lastTodoDigest;
+    /** 当前指纹已经连续出现的轮数。 */
+    private int unchangedTodoTurns;
+    /** 这一段停滞是否已经复诵过；待办一变就允许再次复诵。 */
+    private boolean todoRecited;
 
     public ReminderInjector() {
     }
@@ -203,5 +217,49 @@ public final class ReminderInjector {
         }
 
         return Decision.none();
+    }
+
+    /**
+     * Plan 模式下每个工具回合调用一次。
+     * 待办指纹连续 {@link #STAGNATION_TURNS} 轮不变时，复诵一次目标和待办；同一段停滞只复诵一次。
+     * 没有待办（指纹为空）时清零，不计数。
+     *
+     * @param todoDigest   {@link com.javaagentharness.tools.TodoStore#progressDigest} 的结果
+     * @param goalExcerpt  原始目标摘录，可以是 null
+     * @param todoSnapshot 当前待办快照正文，可以是 null
+     */
+    public Decision noteTodoProgress(String todoDigest, String goalExcerpt, String todoSnapshot) {
+        if (todoDigest == null || todoDigest.isBlank()) {
+            lastTodoDigest = null;
+            unchangedTodoTurns = 0;
+            todoRecited = false;
+            return Decision.none();
+        }
+        if (todoDigest.equals(lastTodoDigest)) {
+            unchangedTodoTurns++;
+        } else {
+            lastTodoDigest = todoDigest;
+            unchangedTodoTurns = 1;
+            todoRecited = false;
+        }
+        if (unchangedTodoTurns < STAGNATION_TURNS || todoRecited) {
+            return Decision.none();
+        }
+        todoRecited = true;
+        log.warn("[Reminder] 待办已连续 {} 轮没有变化，复诵原始目标。", unchangedTodoTurns);
+        return Decision.nudge(new Message(Role.USER, recitation(goalExcerpt, todoSnapshot, unchangedTodoTurns)));
+    }
+
+    private static String recitation(String goal, String snapshot, int turns) {
+        String safeGoal = goal == null || goal.isBlank() ? "（未能从会话中找回原始目标）" : goal.trim();
+        String safeSnap = snapshot == null || snapshot.isBlank() ? "（当前没有待办快照）" : snapshot.trim();
+        return """
+                [PROGRESS RECITATION]
+                已经连续 %d 轮调用了工具，但待办没有变化。先回到原目标，再决定下一步。
+                原始目标: %s
+                %s
+                如果眼下的动作和待办无关，停下来，改做 in_progress 项或第一项 pending。
+                不要为了局部细节继续深挖。本提醒在待办发生变化之前不会再发。
+                """.formatted(turns, safeGoal, safeSnap);
     }
 }

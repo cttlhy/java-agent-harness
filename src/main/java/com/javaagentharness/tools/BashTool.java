@@ -25,7 +25,20 @@ import java.util.concurrent.TimeUnit;
  */
 public class BashTool implements BaseTool {
 
-    private static final long TIMEOUT_SECONDS = 30;
+    private static final long DEFAULT_TIMEOUT_SECONDS = 30;
+
+    private final String workDir;
+    private final long timeoutSeconds;
+
+    public BashTool(String workDir) {
+        this(workDir, DEFAULT_TIMEOUT_SECONDS);
+    }
+
+    BashTool(String workDir, long timeoutSeconds) {
+        this.workDir = workDir;
+        this.timeoutSeconds = timeoutSeconds <= 0 ? DEFAULT_TIMEOUT_SECONDS : timeoutSeconds;
+    }
+
     private static final ObjectMapper MAPPER = new ObjectMapper();
     private static final ToolDefinition DEFINITION;
 
@@ -44,12 +57,6 @@ public class BashTool implements BaseTool {
                 "在当前工作区执行任意的 bash 命令。支持链式命令(如 &&)。返回标准输出(stdout)和标准错误(stderr)。"
                         + "注意：grep/diff/test 等命令 exit 1 表示「无匹配/有差异/条件为假」，属正常结果而非失败。",
                 inputSchema);
-    }
-
-    private final String workDir;
-
-    public BashTool(String workDir) {
-        this.workDir = workDir;
     }
 
     @Override
@@ -114,7 +121,7 @@ public class BashTool implements BaseTool {
 
         boolean timedOut = false;
         boolean cancelled = false;
-        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         try {
             while (true) {
                 if (context.isCancelled()) {
@@ -136,7 +143,7 @@ public class BashTool implements BaseTool {
             Thread.currentThread().interrupt();
             process.destroyForcibly();
             readerThread.join(1000);
-            return ToolResult.error(
+            return ToolResult.unknown(
                     call.id(),
                     String.format("执行报错: %s\n输出:\n%s", e.getMessage(), outputBuffer),
                     ToolErrorCode.UNKNOWN);
@@ -147,16 +154,16 @@ public class BashTool implements BaseTool {
         if (cancelled) {
             String cancelledOut = outputStr
                     + (outputStr.isEmpty() ? "" : "\n")
-                    + "[警告: 命令已因任务取消被强制终止。]";
-            return ToolResult.ok(call.id(), cancelledOut);
+                    + "[警告: 命令已因任务取消被强制终止。副作用可能已经发生，请先查证再决定是否继续。]";
+            return ToolResult.unknown(call.id(), cancelledOut, ToolErrorCode.UNKNOWN);
         }
 
         if (timedOut) {
-            throw new ToolException(
-                    ToolErrorCode.BASH_TIMEOUT,
-                    outputStr
-                            + (outputStr.isEmpty() ? "" : "\n")
-                            + "[警告: 命令执行超时(30s)，已被系统强制终止。如果是启动常驻服务，请尝试将其转入后台。]");
+            String timeoutOut = outputStr
+                    + (outputStr.isEmpty() ? "" : "\n")
+                    + "[警告: 命令执行超时(" + timeoutSeconds
+                    + "s)，已被系统强制终止。最终状态未知，副作用可能已经发生。禁止原样重试，请先只读查证。]";
+            return ToolResult.unknown(call.id(), timeoutOut, ToolErrorCode.BASH_TIMEOUT);
         }
 
         int exitCode = process.exitValue();

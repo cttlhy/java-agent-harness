@@ -94,6 +94,34 @@ public final class TokenMeter {
     }
 
     /**
+     * 拆开一次 prompt 估算：消息正文与工具定义各占多少。
+     * {@link PromptBreakdown#totalTokens()} 与 {@link #estimatePromptTokens} 相同。
+     */
+    public PromptBreakdown breakdown(List<Message> messages, List<ToolDefinition> tools) {
+        int messageRaw = rawEstimate(messages);
+        int toolRaw = estimateTools(tools);
+        double scale = scaleFactor.get();
+        int messageTokens = messageRaw <= 0 ? 0 : (int) Math.ceil(messageRaw * scale);
+        int toolTokens = toolRaw <= 0 ? 0 : (int) Math.ceil(toolRaw * scale);
+        return new PromptBreakdown(estimatePromptTokens(messages, tools), messageTokens, toolTokens);
+    }
+
+    /**
+     * 一次发给模型的窗口估算。{@code messageTokens + toolTokens} 可能与 {@code totalTokens}
+     * 差 1，因为总估算只做一次取整。占比用拆开后的两部分计算。
+     */
+    public record PromptBreakdown(int totalTokens, int messageTokens, int toolTokens) {
+
+        public double toolShare() {
+            int parts = messageTokens + toolTokens;
+            if (toolTokens <= 0 || parts <= 0) {
+                return 0;
+            }
+            return Math.round(toolTokens * 10_000.0 / parts) / 10_000.0;
+        }
+    }
+
+    /**
      * 用本轮 API 回传的真实 promptTokens 校准估算器。
      *
      * @param estimatedPromptTokens 发送前本地估算值

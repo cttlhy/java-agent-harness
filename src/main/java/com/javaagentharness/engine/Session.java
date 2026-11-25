@@ -17,7 +17,9 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 /**
  * 代表一次持续的人机交互过程，维护该会话的完整历史。
  * <p>
- * 磁盘以 JSONL 为权威存档；内存仅保留最近 {@link #MEMORY_SOFT_LIMIT} 条以控制堆占用。
+ * 磁盘以 JSONL 为权威存档。{@code history} 只留最近 {@link #MEMORY_SOFT_LIMIT} 条；
+ * {@code transcript} 在本进程内保留完整序列，供选窗和稳定前缀索引，避免每轮重读 JSONL。
+ * 会话被 {@link SessionManager} 淘汰后，这份缓存随之释放，下次从磁盘恢复。
  */
 public class Session {
 
@@ -38,9 +40,11 @@ public class Session {
     /** 该 Session 累计费用（美元估算，与 {@link com.javaagentharness.observability.CostTracker} 价目表一致） */
     private double totalCostUsd;
 
-    /** 存放此 Session 中近期的用户输入、大模型回复和工具调用结果 */
+    /** 近期消息，超过 {@link #MEMORY_SOFT_LIMIT} 时从头部丢掉。 */
     private final List<Message> history = new ArrayList<>();
-    /** 内存历史是否已从头部裁掉过（更早消息仍在 JSONL 中）。 */
+    /** 本进程内的完整消息序列，与 JSONL 同步增长，不随 history 裁切。 */
+    private final List<Message> transcript = new ArrayList<>();
+    /** 内存历史是否已从头部裁掉过（更早消息仍在 transcript / JSONL 中）。 */
     private boolean memoryTrimmed;
     /** 读写锁，防止并发读写历史时发生 Data Race */
     private final ReadWriteLock lock = new ReentrantReadWriteLock();
@@ -57,6 +61,7 @@ public class Session {
         this.createdAt = now;
         this.updatedAt = now;
         if (initialHistory != null && !initialHistory.isEmpty()) {
+            transcript.addAll(initialHistory);
             history.addAll(initialHistory);
             trimMemoryLocked();
         }
@@ -149,6 +154,7 @@ public class Session {
         List<Message> batch = List.copyOf(msgs);
         lock.writeLock().lock();
         try {
+            transcript.addAll(batch);
             history.addAll(batch);
             updatedAt = Instant.now();
             trimMemoryLocked();
@@ -222,7 +228,7 @@ public class Session {
         }
     }
 
-    /** 线程安全地返回当前可用于上下文装配的历史快照（按需从 JSONL 回填）。 */
+    /** 线程安全地返回当前可用于上下文装配的历史快照（裁切后走进程内完整序列）。 */
     public List<Message> snapshotHistory() {
         lock.readLock().lock();
         try {
@@ -254,16 +260,12 @@ public class Session {
     }
 
     /**
-     * 选窗 / 快照用的历史源：内存被裁切后从 JSONL 按需回填完整序列。
+     * 选窗 / 快照用的历史源。裁切后使用进程内完整序列，不再每轮重读 JSONL。
      */
     private List<Message> historyForWindowLocked() {
-        if (!persist || !memoryTrimmed) {
+        if (!memoryTrimmed) {
             return history;
         }
-        List<Message> disk = SessionStore.load(workDir, id);
-        if (disk.isEmpty() || disk.size() <= history.size()) {
-            return history;
-        }
-        return disk;
+        return transcript;
     }
 }

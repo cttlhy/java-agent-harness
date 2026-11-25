@@ -90,17 +90,71 @@ public final class WorkingMemory {
         }
     }
 
+    /**
+     * 从历史里抽出用户最初的目标，跳过工具结果和 harness 注入的提醒。
+     * 找不到时返回 null。{@code maxChars <= 0} 表示不截断。
+     */
+    public static String goalExcerpt(List<Message> history, int maxChars) {
+        Message anchor = findAnchor(history);
+        if (anchor == null) {
+            return null;
+        }
+        String text = goalText(anchor.getContent());
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        if (maxChars > 0 && text.length() > maxChars) {
+            return text.substring(0, maxChars) + "…";
+        }
+        return text;
+    }
+
     static Message findAnchor(List<Message> history) {
+        if (history == null) {
+            return null;
+        }
         for (Message msg : history) {
-            if (msg.getRole() != Role.USER || isToolResult(msg)) {
+            if (msg == null || msg.getRole() != Role.USER || isToolResult(msg)) {
                 continue;
             }
-            String content = msg.getContent();
-            if (content != null && !content.isBlank()) {
+            String text = goalText(msg.getContent());
+            if (text != null && !text.isBlank()) {
                 return msg;
             }
         }
         return null;
+    }
+
+    /**
+     * 把一条用户消息还原成目标正文。
+     * harness 自己注入的快照、提醒、摘要返回 null，不应当成用户目标。
+     */
+    static String goalText(String content) {
+        if (content == null) {
+            return null;
+        }
+        String trimmed = content.trim();
+        if (trimmed.isEmpty()) {
+            return null;
+        }
+        if (trimmed.startsWith("[TODO SNAPSHOT]")
+                || trimmed.startsWith("[SYSTEM REMINDER")
+                || trimmed.startsWith("[SYSTEM HALT]")
+                || trimmed.startsWith("[COMPLETION GATE]")
+                || trimmed.startsWith("[PROGRESS RECITATION]")
+                || trimmed.startsWith("[会话压缩摘要]")) {
+            return null;
+        }
+        String marker = "用户最初的请求:";
+        if (trimmed.startsWith("[会话早期上下文]")) {
+            int at = trimmed.indexOf(marker);
+            if (at < 0) {
+                return null;
+            }
+            String rest = trimmed.substring(at + marker.length()).trim();
+            return rest.isEmpty() ? null : rest;
+        }
+        return trimmed;
     }
 
     private static Message pinAnchor(Message anchor) {

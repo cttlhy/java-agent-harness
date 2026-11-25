@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>JavaAgentHarness Trace</title>
+<style>
+:root {
+  --bg: #0f1419;
+  --panel: #1a2332;
+  --border: #2d3a4d;
+  --text: #e7ecf3;
+  --muted: #8b9bb4;
+  --accent: #3b82f6;
+  --llm: #3b82f6;
+  --tool: #22c55e;
+  --turn: #64748b;
+  --root: #a78bfa;
+  --err: #ef4444;
+  --bar-bg: #243044;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; padding: 0;
+  font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  background: var(--bg); color: var(--text);
+  font-size: 13px;
+}
+header {
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--panel);
+  position: sticky; top: 0; z-index: 10;
+}
+header h1 { margin: 0 0 8px; font-size: 16px; font-weight: 600; }
+.stats { display: flex; flex-wrap: wrap; gap: 12px 20px; color: var(--muted); }
+.stats strong { color: var(--text); font-weight: 600; }
+.stats .err strong { color: var(--err); }
+.toolbar {
+  display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; align-items: center;
+}
+.toolbar input[type=search] {
+  flex: 1; min-width: 180px; max-width: 360px;
+  background: var(--bg); border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 6px 10px; outline: none;
+}
+.toolbar input:focus { border-color: var(--accent); }
+.toolbar label { display: flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; }
+.toolbar button {
+  background: var(--bg); border: 1px solid var(--border); color: var(--text);
+  border-radius: 6px; padding: 6px 10px; cursor: pointer;
+}
+.toolbar button:hover { border-color: var(--accent); }
+main { padding: 12px 16px 40px; }
+.row {
+  display: grid;
+  grid-template-columns: minmax(220px, 32%) 1fr 72px;
+  gap: 8px;
+  align-items: center;
+  min-height: 28px;
+  padding: 2px 0;
+  border-bottom: 1px solid transparent;
+}
+.row:hover { background: rgba(255,255,255,0.03); }
+.row.hidden { display: none; }
+.label {
+  display: flex; align-items: center; gap: 4px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 12px;
+}
+.toggle {
+  width: 16px; height: 16px; flex-shrink: 0;
+  border: none; background: transparent; color: var(--muted);
+  cursor: pointer; padding: 0; font-size: 10px;
+}
+.toggle.empty { visibility: hidden; }
+.name { overflow: hidden; text-overflow: ellipsis; }
+.name.error { color: var(--err); }
+.track {
+  position: relative; height: 18px;
+  background: var(--bar-bg); border-radius: 3px; overflow: hidden;
+}
+.bar {
+  position: absolute; top: 2px; bottom: 2px;
+  border-radius: 2px; min-width: 2px;
+  opacity: 0.9;
+}
+.bar.llm { background: var(--llm); }
+.bar.tool { background: var(--tool); }
+.bar.turn { background: var(--turn); }
+.bar.root { background: var(--root); }
+.bar.error { background: var(--err); }
+.dur {
+  text-align: right; color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, Consolas, monospace;
+  font-size: 11px;
+}
+.detail {
+  grid-column: 1 / -1;
+  margin: 0 0 8px 24px;
+  padding: 8px 10px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  display: none;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.detail.open { display: block; }
+.legend {
+  display: flex; gap: 14px; margin-top: 8px; color: var(--muted); font-size: 12px;
+}
+.legend span::before {
+  content: ""; display: inline-block; width: 10px; height: 10px;
+  border-radius: 2px; margin-right: 4px; vertical-align: -1px;
+}
+.legend .l-root::before { background: var(--root); }
+.legend .l-llm::before { background: var(--llm); }
+.legend .l-tool::before { background: var(--tool); }
+.legend .l-err::before { background: var(--err); }
+</style>
+</head>
+<body>
+<header>
+  <h1>JavaAgentHarness Trace Replay</h1>
+  <div class="stats" id="stats"></div>
+  <div class="legend">
+    <span class="l-root">Agent</span>
+    <span class="l-llm">LLM</span>
+    <span class="l-tool">Tool</span>
+    <span class="l-err">Error</span>
+  </div>
+  <div class="toolbar">
+    <input type="search" id="q" placeholder="按名称过滤…"/>
+    <label><input type="checkbox" id="errorsOnly"/> 仅错误</label>
+    <label><input type="checkbox" id="slowOnly"/> 仅慢 Span (≥100ms)</label>
+    <button type="button" id="expandAll">全部展开</button>
+    <button type="button" id="collapseAll">全部折叠</button>
+  </div>
+</header>
+<main id="main"></main>
+<script type="application/json" id="trace-data">{"name":"CLI.TaskRun","status":"ok","attributes":{"PlanMode":"false","Prompt":"修复 README 中的拼写错误","Model":"glm-5.2"},"children":[{"name":"Agent.Run","status":"ok","attributes":{"SessionID":"cli-readme","outcome":"COMPLETED","WorkDir":"D:/work/java-harness-agent","turn_count":4},"children":[{"name":"Turn-1","status":"ok","attributes":{"context_message_count":4},"children":[{"name":"LLM.Action","status":"ok","attributes":{"model":"glm-5.2","completion_tokens":96,"latency_ms":2300,"estimated_cost":2.88E-4,"total_tokens":1916,"prompt_tokens":1820},"span_id":"a1277326078f4b36","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:00.060Z","end_time":"2026-11-20T07:10:02.360Z","duration_ms":2300},{"name":"Tool.read_file","status":"ok","attributes":{"tool_name":"read_file","outcome":"SUCCEEDED","arguments":"{\"path\":\"README.md\"}","latency_ms":140},"span_id":"ce11294be7e64ea6","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:02.480Z","end_time":"2026-11-20T07:10:02.620Z","duration_ms":140}],"span_id":"1dee8e2302404077","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:00.040Z","end_time":"2026-11-20T07:10:03.240Z","duration_ms":3200},{"name":"Turn-2","status":"ok","attributes":{"context_message_count":6},"children":[{"name":"LLM.Action","status":"ok","attributes":{"model":"glm-5.2","completion_tokens":118,"latency_ms":3600,"estimated_cost":3.79E-4,"total_tokens":2528,"prompt_tokens":2410},"span_id":"dde237992a0e42a3","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:03.320Z","end_time":"2026-11-20T07:10:06.920Z","duration_ms":3600},{"name":"Tool.edit_file","status":"error","attributes":{"arguments":"{\"path\":\"README.md\"}","outcome":"FAILED","latency_ms":160,"tool_name":"edit_file","error":true,"error_code":"EDIT_FILE_STALE"},"span_id":"b42498a1a9d84ab6","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:06.200Z","end_time":"2026-11-20T07:10:06.360Z","duration_ms":160,"error_message":"文件自上次 read_file 后已变更，请重新 read_file 后再 edit_file: README.md"}],"span_id":"4c8393be9fa84584","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:03.300Z","end_time":"2026-11-20T07:10:07.800Z","duration_ms":4500},{"name":"Turn-3","status":"ok","attributes":{"context_message_count":8},"children":[{"name":"LLM.Action","status":"ok","attributes":{"model":"glm-5.2","completion_tokens":86,"latency_ms":3700,"estimated_cost":3.29E-4,"total_tokens":2190,"prompt_tokens":2104},"span_id":"3fa1c0119e704b01","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:07.920Z","end_time":"2026-11-20T07:10:11.620Z","duration_ms":3700},{"name":"Tool.read_file","status":"ok","attributes":{"tool_name":"read_file","outcome":"SUCCEEDED","arguments":"{\"path\":\"README.md\"}","latency_ms":110},"span_id":"588f3f94e8f441bf","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:09.900Z","end_time":"2026-11-20T07:10:10.010Z","duration_ms":110},{"name":"Tool.edit_file","status":"ok","attributes":{"tool_name":"edit_file","outcome":"SUCCEEDED","arguments":"{\"path\":\"README.md\"}","latency_ms":380},"span_id":"351fcaeccb6a405f","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:10.100Z","end_time":"2026-11-20T07:10:10.480Z","duration_ms":380}],"span_id":"3ee3cfe8d80246f5","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:07.900Z","end_time":"2026-11-20T07:10:12.500Z","duration_ms":4600},{"name":"Turn-4","status":"ok","attributes":{"context_message_count":10},"children":[{"name":"LLM.Action","status":"ok","attributes":{"model":"glm-5.2","completion_tokens":142,"latency_ms":1100,"estimated_cost":4.24E-4,"total_tokens":2830,"prompt_tokens":2688},"span_id":"a3b7d6041889405c","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:12.620Z","end_time":"2026-11-20T07:10:13.720Z","duration_ms":1100}],"span_id":"cb46c495ca0e44c0","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:12.600Z","end_time":"2026-11-20T07:10:14.600Z","duration_ms":2000}],"span_id":"709342537d6a48c9","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:00.020Z","end_time":"2026-11-20T07:10:14.620Z","duration_ms":14600}],"span_id":"c12f88bc51e34af7","trace_id":"0dceaf3d8d9547ea90c52e5ce85d9329","start_time":"2026-11-20T07:10:00Z","end_time":"2026-11-20T07:10:14.800Z","duration_ms":14800}</script>
+<script>
+const root = JSON.parse(document.getElementById('trace-data').textContent);
+const rootStart = Date.parse(root.start_time);
+const totalMs = Math.max(root.duration_ms || 1, 1);
+
+function kindOf(name) {
+  if (!name) return 'turn';
+  if (name.startsWith('Tool.')) return 'tool';
+  if (name.startsWith('LLM.')) return 'llm';
+  if (name === 'Agent.Run') return 'root';
+  return 'turn';
+}
+
+function isError(s) {
+  return s.status === 'ERROR' || s.status === 'error' || (s.attributes && s.attributes.error);
+}
+
+function flatten(span, depth, parentCollapsed, out) {
+  const start = Date.parse(span.start_time);
+  const offset = Math.max(0, start - rootStart);
+  const dur = span.duration_ms || 0;
+  const id = span.span_id || (out.length + '');
+  const kids = span.children || [];
+  out.push({
+    id, span, depth, parentCollapsed,
+    offset, dur,
+    kind: kindOf(span.name),
+    error: isError(span),
+    hasKids: kids.length > 0,
+    collapsed: depth > 1
+  });
+  for (const c of kids) {
+    flatten(c, depth + 1, parentCollapsed || depth > 1, out);
+  }
+  return out;
+}
+
+const rows = flatten(root, 0, false, []);
+const byId = Object.fromEntries(rows.map(r => [r.id, r]));
+
+function countAll(span) {
+  let n = 1, e = isError(span) ? 1 : 0;
+  let tokens = 0, cost = 0;
+  const a = span.attributes || {};
+  if (typeof a.prompt_tokens === 'number') tokens += a.prompt_tokens;
+  if (typeof a.completion_tokens === 'number') tokens += a.completion_tokens;
+  if (typeof a.estimated_cost === 'number') cost += a.estimated_cost;
+  for (const c of (span.children || [])) {
+    const sub = countAll(c);
+    n += sub.n; e += sub.e; tokens += sub.tokens; cost += sub.cost;
+  }
+  return { n, e, tokens, cost };
+}
+
+const summary = countAll(root);
+document.getElementById('stats').innerHTML =
+  `<span>Trace <strong>${(root.trace_id || '').slice(0, 12)}…</strong></span>` +
+  `<span>总耗时 <strong>${fmtMs(totalMs)}</strong></span>` +
+  `<span>Span <strong>${summary.n}</strong></span>` +
+  `<span class="${summary.e ? 'err' : ''}">错误 <strong>${summary.e}</strong></span>` +
+  (summary.tokens ? `<span>Tokens <strong>${summary.tokens}</strong></span>` : '') +
+  (summary.cost ? `<span>Cost <strong>${summary.cost.toFixed(6)}</strong></span>` : '');
+
+function fmtMs(ms) {
+  if (ms < 1000) return ms + 'ms';
+  if (ms < 60000) return (ms / 1000).toFixed(2) + 's';
+  return (ms / 60000).toFixed(2) + 'm';
+}
+
+function ancestorCollapsed(rowIndex) {
+  const row = rows[rowIndex];
+  let needDepth = row.depth - 1;
+  for (let i = rowIndex - 1; i >= 0 && needDepth >= 0; i--) {
+    if (rows[i].depth === needDepth) {
+      if (rows[i].collapsed) return true;
+      needDepth--;
+    }
+  }
+  return false;
+}
+
+const main = document.getElementById('main');
+
+function render() {
+  const q = document.getElementById('q').value.trim().toLowerCase();
+  const errorsOnly = document.getElementById('errorsOnly').checked;
+  const slowOnly = document.getElementById('slowOnly').checked;
+  main.innerHTML = '';
+
+  rows.forEach((row, idx) => {
+    if (ancestorCollapsed(idx)) return;
+    const name = row.span.name || '';
+    if (q && !name.toLowerCase().includes(q)) return;
+    if (errorsOnly && !row.error) return;
+    if (slowOnly && row.dur < 100) return;
+
+    const el = document.createElement('div');
+    el.className = 'row';
+    el.dataset.id = row.id;
+
+    const label = document.createElement('div');
+    label.className = 'label';
+    label.style.paddingLeft = (row.depth * 14) + 'px';
+
+    const toggle = document.createElement('button');
+    toggle.type = 'button';
+    toggle.className = 'toggle' + (row.hasKids ? '' : ' empty');
+    toggle.textContent = row.collapsed ? '▶' : '▼';
+    if (row.hasKids) {
+      toggle.onclick = (ev) => {
+        ev.stopPropagation();
+        row.collapsed = !row.collapsed;
+        render();
+      };
+    }
+    label.appendChild(toggle);
+
+    const nameEl = document.createElement('span');
+    nameEl.className = 'name' + (row.error ? ' error' : '');
+    nameEl.textContent = name;
+    nameEl.title = name;
+    label.appendChild(nameEl);
+
+    const track = document.createElement('div');
+    track.className = 'track';
+    const bar = document.createElement('div');
+    bar.className = 'bar ' + (row.error ? 'error' : row.kind);
+    const left = Math.min(100, (row.offset / totalMs) * 100);
+    const width = Math.max(0.15, Math.min(100 - left, (row.dur / totalMs) * 100));
+    bar.style.left = left + '%';
+    bar.style.width = width + '%';
+    bar.title = `${name}\n${fmtMs(row.dur)} @ +${fmtMs(row.offset)}`;
+    track.appendChild(bar);
+
+    const dur = document.createElement('div');
+    dur.className = 'dur';
+    dur.textContent = fmtMs(row.dur);
+
+    el.appendChild(label);
+    el.appendChild(track);
+    el.appendChild(dur);
+
+    const detail = document.createElement('div');
+    detail.className = 'detail';
+    const parts = [];
+    parts.push('span_id: ' + (row.span.span_id || ''));
+    if (row.span.start_time) parts.push('start: ' + row.span.start_time);
+    if (row.span.end_time) parts.push('end: ' + row.span.end_time);
+    if (row.span.error_message) parts.push('error: ' + row.span.error_message);
+    if (row.span.attributes) {
+      for (const [k, v] of Object.entries(row.span.attributes)) {
+        parts.push(k + ': ' + JSON.stringify(v));
+      }
+    }
+    detail.textContent = parts.join('\n');
+
+    el.onclick = () => detail.classList.toggle('open');
+
+    main.appendChild(el);
+    main.appendChild(detail);
+  });
+}
+
+document.getElementById('q').addEventListener('input', render);
+document.getElementById('errorsOnly').addEventListener('change', render);
+document.getElementById('slowOnly').addEventListener('change', render);
+document.getElementById('expandAll').onclick = () => {
+  rows.forEach(r => { r.collapsed = false; });
+  render();
+};
+document.getElementById('collapseAll').onclick = () => {
+  rows.forEach(r => { if (r.hasKids && r.depth >= 1) r.collapsed = true; });
+  render();
+};
+
+render();
+</script>
+</body>
+</html>

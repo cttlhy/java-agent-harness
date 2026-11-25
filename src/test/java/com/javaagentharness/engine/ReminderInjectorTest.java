@@ -110,6 +110,52 @@ class ReminderInjectorTest {
         assertThat(injector.check(grep, error()).kind()).isEqualTo(ReminderInjector.Kind.NUDGE);
     }
 
+    @Test
+    void recitesOnceWhenTodoDigestStaysTheSame() {
+        String digest = "1\u0001pending\u0001写文件\n";
+        String goal = "把 version 改成 v2";
+        String snapshot = "当前待办快照\n- [ ] 1: 写文件";
+
+        assertThat(injector.noteTodoProgress(digest, goal, snapshot).kind())
+                .isEqualTo(ReminderInjector.Kind.NONE);
+        assertThat(injector.noteTodoProgress(digest, goal, snapshot).kind())
+                .isEqualTo(ReminderInjector.Kind.NONE);
+        assertThat(injector.noteTodoProgress(digest, goal, snapshot).kind())
+                .isEqualTo(ReminderInjector.Kind.NONE);
+
+        ReminderInjector.Decision recited = injector.noteTodoProgress(digest, goal, snapshot);
+        assertThat(recited.kind()).isEqualTo(ReminderInjector.Kind.NUDGE);
+        assertThat(recited.message().getContent()).contains("[PROGRESS RECITATION]");
+        assertThat(recited.message().getContent()).contains(goal);
+        assertThat(recited.message().getContent()).contains("写文件");
+
+        assertThat(injector.noteTodoProgress(digest, goal, snapshot).kind())
+                .isEqualTo(ReminderInjector.Kind.NONE);
+
+        String moved = "1\u0001completed\u0001写文件\n";
+        assertThat(injector.noteTodoProgress(moved, goal, snapshot).kind())
+                .isEqualTo(ReminderInjector.Kind.NONE);
+        injector.noteTodoProgress(moved, goal, snapshot);
+        injector.noteTodoProgress(moved, goal, snapshot);
+        assertThat(injector.noteTodoProgress(moved, goal, snapshot).kind())
+                .isEqualTo(ReminderInjector.Kind.NUDGE);
+    }
+
+    @Test
+    void blankTodoDigestResetsStagnation() {
+        String digest = "1\u0001pending\u0001写文件\n";
+        injector.noteTodoProgress(digest, "目标", "快照");
+        injector.noteTodoProgress(digest, "目标", "快照");
+        injector.noteTodoProgress("", "目标", null);
+
+        assertThat(injector.noteTodoProgress(digest, "目标", "快照").kind())
+                .isEqualTo(ReminderInjector.Kind.NONE);
+        assertThat(injector.noteTodoProgress(digest, "目标", "快照").kind())
+                .isEqualTo(ReminderInjector.Kind.NONE);
+        assertThat(injector.noteTodoProgress(digest, "目标", "快照").kind())
+                .isEqualTo(ReminderInjector.Kind.NONE);
+    }
+
     private static ToolCall call(String name, String path) {
         return new ToolCall(
                 "tc-1",

@@ -66,6 +66,8 @@ class TraceTest {
         assertThat(json).doesNotContain("\n  ");
         assertThat(html).contains("JavaAgentHarness Trace Replay");
         assertThat(html).contains("trace-data");
+        assertThat(html).contains("工具定义占比");
+        assertThat(html).contains("权限拦截");
         assertThat(html).contains(root.span().getTraceId());
     }
 

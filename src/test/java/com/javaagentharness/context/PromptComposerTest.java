@@ -26,6 +26,7 @@ class PromptComposerTest {
         Message msg = new PromptComposer(workDir.toString()).build();
         assertTrue(msg.getContent().contains("RULE_FROM_HARNESS"));
         assertTrue(msg.getContent().contains("项目专属指南"));
+        assertTrue(msg.getContent().contains("禁止原样重试"));
     }
 
     @Test

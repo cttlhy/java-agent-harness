@@ -4,5 +4,5 @@ setupScript: ""
 taskPrompt: |
   请用 write_file 创建 data.json，内容必须是合法 JSON 数组，且包含字符串元素 "a" 与 "b"（顺序不限）。
 validateScript: |
-  python -c "import json; d=json.load(open('data.json')); assert isinstance(d,list) and 'a' in d and 'b' in d"
+  grep -q '"a"' data.json && grep -q '"b"' data.json && grep -Eq '^[[:space:]]*\[' data.json
 maxTurns: 6

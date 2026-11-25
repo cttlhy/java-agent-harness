@@ -113,7 +113,8 @@ public class EditFileTool implements BaseTool {
         }
 
         FileFreshnessTracker.forWorkDir(workDir).invalidate(fullPath);
-        return String.format("成功编辑文件: %s", input.path());
+        String post = WritebackVerifier.requireExact(context, fullPath, updatedContent, input.path());
+        return String.format("成功编辑文件: %s\n%s", input.path(), post);
     }
 
     /**

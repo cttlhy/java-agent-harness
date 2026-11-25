@@ -10,14 +10,18 @@ import com.javaagentharness.engine.Session;
 import com.javaagentharness.engine.SessionManager;
 import com.javaagentharness.observability.Span;
 import com.javaagentharness.observability.Trace;
+import com.javaagentharness.memory.SessionStore;
 import com.javaagentharness.schema.Message;
 import com.javaagentharness.schema.Role;
 import com.javaagentharness.safety.PermissionMode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
 
 /**
  * CLI 入口：薄适配器，只解析参数并提供 Reporter / Approver；其余由 {@link Harness#boot} 装配。
@@ -27,7 +31,8 @@ public class JavaAgentHarnessApplication {
     private static final Logger log = LoggerFactory.getLogger(JavaAgentHarnessApplication.class);
 
     private static final String USAGE =
-            "用法: java-agent-harness -prompt \"你的任务描述\" [-dir /path/to/workdir] [-session session_id]"
+            "用法: java-agent-harness -prompt \"你的任务描述\" [-dir /path/to/workdir]"
+                    + " [-session session_id | -continue]"
                     + " [-plan] [-permission-mode auto|ask|deny] [-model name] [-fallback-model name]";
 
     public static void main(String[] args) {
@@ -38,10 +43,19 @@ public class JavaAgentHarnessApplication {
         }
 
         String workDir = Path.of(cli.dir).toAbsolutePath().normalize().toString();
+        String sessionId;
+        try {
+            sessionId = resolveCliSession(workDir, cli.session, cli.continueLatest);
+        } catch (IllegalArgumentException e) {
+            System.err.println(e.getMessage());
+            System.exit(1);
+            return;
+        }
 
         System.out.println("==================================================");
         System.out.println("🚀 启动 java-agent-harness CLI 引擎...");
         System.out.printf("📁 锁定工作区: %s%n", workDir);
+        System.out.printf("💬 会话: %s%n", sessionId);
         System.out.printf("📋 Plan Mode: %s%n", cli.planMode ? "ON" : "OFF");
         System.out.printf("🔐 Permission Mode: %s%n", cli.permissionMode);
         System.out.printf("🧠 Model: %s%n", cli.model);
@@ -54,7 +68,7 @@ public class JavaAgentHarnessApplication {
                 .withPermissionMode(cli.permissionMode)
                 .withApprover(Harness.defaultApprover(cli.permissionMode)));
 
-        Session sess = SessionManager.GLOBAL.getOrCreate(cli.session, workDir);
+        Session sess = SessionManager.GLOBAL.getOrCreate(sessionId, workDir);
         Loop eng = boot.factory().create(workDir, sess);
 
         Trace.StartResult started = Trace.startSpan(BackgroundRequestContext.INSTANCE, "CLI.TaskRun");
@@ -131,10 +145,36 @@ public class JavaAgentHarnessApplication {
         return String.format("%dm%ds", minutes, remSec);
     }
 
+    /**
+     * CLI 会话策略：默认每次启动新开会话；{@code -continue} 续接本工作区最近一次 CLI 会话；
+     * {@code -session} 指定 id。二者不能同时使用。
+     */
+    static String resolveCliSession(String workDir, String explicitSession, boolean continueLatest) {
+        if (continueLatest && explicitSession != null) {
+            throw new IllegalArgumentException("-session 与 -continue 不能同时使用");
+        }
+        if (explicitSession != null && !explicitSession.isBlank()) {
+            return explicitSession;
+        }
+        if (continueLatest) {
+            String latest = SessionStore.latestCliSessionId(workDir);
+            if (latest == null) {
+                throw new IllegalArgumentException("没有可恢复的 CLI 会话");
+            }
+            return latest;
+        }
+        String base = "cli-" + DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").format(LocalDateTime.now());
+        if (!Files.isRegularFile(SessionStore.sessionFile(workDir, base))) {
+            return base;
+        }
+        return base + "-" + Long.toHexString(System.nanoTime());
+    }
+
     private static final class CliArgs {
         final String prompt;
         final String dir;
         final String session;
+        final boolean continueLatest;
         final boolean planMode;
         final PermissionMode permissionMode;
         final String model;
@@ -144,6 +184,7 @@ public class JavaAgentHarnessApplication {
                 String prompt,
                 String dir,
                 String session,
+                boolean continueLatest,
                 boolean planMode,
                 PermissionMode permissionMode,
                 String model,
@@ -151,6 +192,7 @@ public class JavaAgentHarnessApplication {
             this.prompt = prompt;
             this.dir = dir;
             this.session = session;
+            this.continueLatest = continueLatest;
             this.planMode = planMode;
             this.permissionMode = permissionMode;
             this.model = model;
@@ -160,7 +202,8 @@ public class JavaAgentHarnessApplication {
         static CliArgs parse(String[] args) {
             String prompt = null;
             String dir = ".";
-            String session = "cli_default_session";
+            String session = null;
+            boolean continueLatest = false;
             boolean planMode = false;
             PermissionMode permissionMode = PermissionMode.AUTO;
             String model = Harness.DEFAULT_MODEL;
@@ -179,6 +222,7 @@ public class JavaAgentHarnessApplication {
                             dir = inline != null ? inline : requireValue(args, ++i, flag);
                     case "-session", "--session" ->
                             session = inline != null ? inline : requireValue(args, ++i, flag);
+                    case "-continue", "--continue" -> continueLatest = true;
                     case "-plan", "--plan", "-plan-mode", "--plan-mode" -> {
                         planMode = parseBoolFlag(args, i, flag, inline);
                         if (inline == null && i + 1 < args.length && isBoolToken(args[i + 1])) {
@@ -205,7 +249,7 @@ public class JavaAgentHarnessApplication {
                     }
                 }
             }
-            return new CliArgs(prompt, dir, session, planMode, permissionMode, model, fallbackModel);
+            return new CliArgs(prompt, dir, session, continueLatest, planMode, permissionMode, model, fallbackModel);
         }
 
         private static String[] splitFlag(String arg) {

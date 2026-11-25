@@ -41,6 +41,9 @@ public enum ToolErrorCode {
     /** bash：语法错误 */
     BASH_SYNTAX_ERROR,
 
+    /** write_file / edit_file：写后回读与预期不符 */
+    POST_CHECK_FAILED,
+
     /** 未识别的错误，不做救援增强 */
     UNKNOWN
 }
